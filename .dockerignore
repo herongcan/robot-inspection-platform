@@ -1,0 +1,12 @@
+.m2/
+.chrome-profile/
+.docker-nocreds/
+.fakehome/
+.localbin/
+backend/
+docs/
+frontend/node_modules/
+frontend/dist/
+frontend/.npm-cache/
+data/
+*.log

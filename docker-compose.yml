@@ -1,0 +1,131 @@
+name: robot-inspection-platform
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: rip-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: root123
+      MYSQL_DATABASE: robot_inspection
+      MYSQL_USER: inspection
+      MYSQL_PASSWORD: inspection123
+      TZ: Asia/Shanghai
+    ports:
+      # Host 3306 is commonly occupied by a local MySQL; expose the container on 3307.
+      - "3307:3306"
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+    volumes:
+      - ./sql/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - rip-mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot123"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    container_name: rip-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  tdengine:
+    image: tdengine/tdengine:3.3.0.0
+    container_name: rip-tdengine
+    ports:
+      - "6030:6030"
+      - "6041:6041"
+    volumes:
+      - rip-tdengine-data:/var/lib/taos
+
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    container_name: rip-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-rip}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-rip123}
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: rip-mosquitto
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./deploy/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+
+  backend:
+    profiles: ["app"]
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      args:
+        MAVEN_PROXY: ${MAVEN_PROXY:-}
+    container_name: rip-backend
+    environment:
+      DB_URL: jdbc:mysql://mysql:3306/robot_inspection?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false&rewriteBatchedStatements=true
+      DB_USERNAME: inspection
+      DB_PASSWORD: inspection123
+      REDIS_HOST: redis
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER:-rip}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-rip123}
+      MQTT_BROKER_URL: tcp://mosquitto:1883
+      TDENGINE_URL: http://tdengine:6041
+      TDENGINE_USER: root
+      TDENGINE_PASSWORD: taosdata
+      APP_JWT_SECRET: ${APP_JWT_SECRET:-dev-only-jwt-secret-change-me-0123456789abcdef}
+      SIMULATOR_GATEWAY_BASE_URL: http://localhost:8080
+      IMAGE_DIR: /app/data/images
+      TZ: Asia/Shanghai
+    volumes:
+      - ./data/images:/app/data/images
+    ports:
+      - "8080:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      mosquitto:
+        condition: service_started
+      tdengine:
+        condition: service_started
+    restart: unless-stopped
+
+  frontend:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        HTTP_PROXY: ${BUILD_HTTP_PROXY:-}
+        HTTPS_PROXY: ${BUILD_HTTPS_PROXY:-}
+        NO_PROXY: localhost,127.0.0.1,host.docker.internal
+    container_name: rip-frontend
+    ports:
+      - "5173:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  rip-mysql-data:
+  rip-tdengine-data:

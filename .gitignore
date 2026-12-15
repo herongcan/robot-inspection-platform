@@ -1,0 +1,23 @@
+# build output
+backend/**/target/
+backend/.mvn/
+
+# frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.npm-cache/
+frontend/.npm-logs/
+
+# runtime data
+data/
+*.log
+
+# local sandbox/environment helpers (not part of the project)
+.docker-nocreds/
+.fakehome/
+.localbin/
+.chrome-profile/
+
+.DS_Store
+.idea/
+.vscode/
