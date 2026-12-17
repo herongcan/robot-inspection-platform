@@ -17,6 +17,7 @@ data/
 .fakehome/
 .localbin/
 .chrome-profile/
+.workbuddy/
 
 .DS_Store
 .idea/

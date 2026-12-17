@@ -32,7 +32,7 @@ export function useWebSocket(onMessage: (event: WsEvent) => void) {
       try {
         onMessage(JSON.parse(event.data) as WsEvent)
       } catch {
-        // ignore malformed frames
+        // 忽略格式错误的消息帧
       }
     }
     ws.onclose = () => {

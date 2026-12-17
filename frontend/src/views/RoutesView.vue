@@ -215,7 +215,7 @@ async function remove(row: RouteVO) {
     ElMessage.success('路线已删除')
     load()
   } catch {
-    // handled by interceptor
+    // 由拦截器统一处理
   }
 }
 

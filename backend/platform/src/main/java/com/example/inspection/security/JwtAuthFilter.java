@@ -14,9 +14,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 
 /**
- * Parses the user JWT and loads the current user + RBAC authorities from the
- * database on every request. Not a Spring bean on purpose, to avoid double
- * servlet-filter registration; instantiated inside SecurityConfig.
+ * 每次请求解析用户 JWT，并从数据库加载当前用户及 RBAC 权限。
+ * 故意不注册为 Spring Bean，避免被重复注册为 Servlet 过滤器；由 SecurityConfig 内部实例化。
  */
 public class JwtAuthFilter extends OncePerRequestFilter {
 
@@ -44,7 +43,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                     SecurityContextHolder.getContext().setAuthentication(authentication);
                 }
             } catch (Exception ignored) {
-                // Invalid/expired token: continue as anonymous; protected endpoints return 401.
+                // 令牌无效或已过期：按匿名继续处理，受保护接口将返回 401。
             }
         }
         chain.doFilter(request, response);

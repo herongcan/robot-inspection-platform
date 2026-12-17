@@ -11,7 +11,9 @@ import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
 @RequiredArgsConstructor
 public class WebSocketConfig implements WebSocketConfigurer {
 
+    /** WebSocket 消息处理器 */
     private final MonitorWebSocketHandler monitorWebSocketHandler;
+    /** WebSocket 握手鉴权拦截器 */
     private final JwtHandshakeInterceptor jwtHandshakeInterceptor;
 
     @Override

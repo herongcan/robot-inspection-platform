@@ -28,12 +28,15 @@ import java.math.BigDecimal;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
 public class RobotService {
+
+    private static final Set<String> SUPPORTED_PROTOCOLS = Set.of("MQTT", "HTTP", "TCP");
 
     private final RobotMapper robotMapper;
     private final InspectionTaskMapper taskMapper;
@@ -74,6 +77,7 @@ public class RobotService {
         robot.setCode(request.code());
         robot.setName(request.name());
         robot.setModel(request.model());
+        robot.setProtocol(normalizeProtocol(request.protocol(), "MQTT"));
         robot.setRemark(request.remark());
         robot.setEnabled(1);
         robot.setStatus(RobotStatus.OFFLINE.name());
@@ -99,6 +103,7 @@ public class RobotService {
         update.setCode(request.code());
         update.setName(request.name());
         update.setModel(request.model());
+        update.setProtocol(normalizeProtocol(request.protocol(), robot.getProtocol()));
         update.setRemark(request.remark());
         update.setEnabled(request.enabled() ? 1 : 0);
         if (disabling) {
@@ -180,5 +185,14 @@ public class RobotService {
 
     private String generateToken() {
         return UUID.randomUUID().toString().replace("-", "");
+    }
+
+    private String normalizeProtocol(String requested, String fallback) {
+        String protocol = StringUtils.hasText(requested) ? requested.trim().toUpperCase()
+                : (StringUtils.hasText(fallback) ? fallback.trim().toUpperCase() : "MQTT");
+        if (!SUPPORTED_PROTOCOLS.contains(protocol)) {
+            throw BusinessException.badRequest("设备协议仅支持 MQTT / HTTP / TCP");
+        }
+        return protocol;
     }
 }

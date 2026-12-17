@@ -9,6 +9,7 @@ export interface Task {
   robotName?: string
   routeId: number
   routeName?: string
+  planId?: number | null
   scheduleType: string
   scheduledAt?: string | null
   status: string

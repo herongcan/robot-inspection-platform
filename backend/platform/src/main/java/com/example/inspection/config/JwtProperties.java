@@ -7,6 +7,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties(prefix = "app.jwt")
 public class JwtProperties {
 
+    /** JWT 签名密钥 */
     private String secret;
+    /** JWT 有效期（小时） */
     private long expireHours = 8;
 }

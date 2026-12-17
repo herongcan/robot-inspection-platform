@@ -17,11 +17,14 @@ import java.nio.file.Paths;
 @RequiredArgsConstructor
 public class WebMvcConfig implements WebMvcConfigurer {
 
+    /** 设备侧鉴权拦截器 */
     private final DeviceAuthInterceptor deviceAuthInterceptor;
 
+    /** 图片存储根目录 */
     @Value("${app.image.dir:./data/images}")
     private String imageDir;
 
+    /** 图片访问 URL 前缀 */
     @Value("${app.image.url-prefix:/files/images}")
     private String imageUrlPrefix;
 

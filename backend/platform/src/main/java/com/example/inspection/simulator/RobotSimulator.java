@@ -27,14 +27,20 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * Built-in simulated robot fleet. Each robot is a real RobotDeviceClient from
- * the independent device-sdk module: heartbeats use MQTT when connected (or
- * HTTP as fallback), while task polling, result reporting and image uploads
- * always use the device HTTP API.
+ * 内置模拟机器人车队。每台机器人都是一个来自独立 device-sdk 模块的真实 RobotDeviceClient：
+ * 心跳在已连接时走 MQTT（否则回退 HTTP），任务轮询、结果上报与图片上传始终走设备 HTTP API。
  *
- * The simulator is a test harness: it reads robots/points from the database
- * read-only to obtain tokens and point configurations, and never writes
- * business tables directly.
+ * <p>模拟器是测试桩：它以只读方式从数据库读取机器人与点位信息（获取令牌与点位配置），
+ * 绝不直接写业务表。</p>
+ *
+ * <p><strong>仅限开发/演示——模拟设备，非平台运行时。</strong>
+ * 本类用于替代真实机器人，仅在本地开发/演示时运行于平台进程内。生产环境请设置
+ * {@code app.simulator.enabled=false}（环境变量 {@code SIMULATOR_ENABLED=false}），
+ * 由真实机器人固件/厂商 SDK 按相同的 MQTT/TCP/HTTP 契约接入。
+ * 它驱动的设备侧客户端为 {@link com.example.inspection.sdk.RobotDeviceClient}，
+ * 并非平台侧 MQTT 客户端（平台侧为
+ * {@link com.example.inspection.gateway.mqtt.MqttInboundListener} /
+ * {@link com.example.inspection.gateway.mqtt.MqttCommandPublisher}）。</p>
  */
 @Slf4j
 @Component
@@ -74,14 +80,14 @@ public class RobotSimulator {
         try {
             refreshRobots();
         } catch (Exception e) {
-            log.error("Simulator refresh failed", e);
+            log.error("模拟器刷新机器人列表失败", e);
             return;
         }
         for (SimulatedRobotState state : states.values()) {
             try {
                 tickRobot(state, now);
             } catch (Exception e) {
-                log.warn("Simulator tick error robot={}: {}", state.getCode(), e.getMessage());
+                log.warn("模拟器 tick 异常 robot={}：{}", state.getCode(), e.getMessage());
             }
         }
     }
@@ -93,13 +99,14 @@ public class RobotSimulator {
                 .collect(Collectors.toMap(Robot::getId, Function.identity()));
         List<Long> removeIds = states.keySet().stream()
                 .filter(id -> !liveById.containsKey(id)
+                        || !Objects.equals(states.get(id).getProtocol(), liveById.get(id).getProtocol())
                         || !Objects.equals(states.get(id).getAccessToken(), liveById.get(id).getAccessToken()))
                 .toList();
         for (Long id : removeIds) {
             SimulatedRobotState removed = states.remove(id);
             if (removed != null) {
                 removed.getClient().close();
-                log.info("Simulator released robot {}", removed.getCode());
+                log.info("模拟器释放机器人 {}", removed.getCode());
             }
         }
         for (Robot robot : robots) {
@@ -108,13 +115,14 @@ public class RobotSimulator {
             }
             SimulatedRobotState state = createState(robot);
             states.put(robot.getId(), state);
-            log.info("Simulator attached robot {} (heartbeat transport={})",
-                    robot.getCode(), properties.getHeartbeatTransport());
+            log.info("模拟器挂载机器人 {}（协议={}）", robot.getCode(), state.getProtocol());
         }
     }
 
     private SimulatedRobotState createState(Robot robot) {
         SimulatedRobotState state = new SimulatedRobotState(robot.getId(), robot.getCode(), robot.getAccessToken());
+        String protocol = robot.getProtocol() == null ? "MQTT" : robot.getProtocol().trim().toUpperCase();
+        state.setProtocol(protocol);
         state.setBattery(robot.getBattery() == null ? 100 : Math.min(100, Math.max(0, robot.getBattery())));
         state.setPositionX(robot.getPositionX() == null ? 50.0 : robot.getPositionX().doubleValue());
         state.setPositionY(robot.getPositionY() == null ? 50.0 : robot.getPositionY().doubleValue());
@@ -124,20 +132,24 @@ public class RobotSimulator {
                 .httpBaseUrl(properties.getGatewayBaseUrl())
                 .robotCode(robot.getCode())
                 .token(robot.getAccessToken());
-        boolean useMqtt = "mqtt".equalsIgnoreCase(properties.getHeartbeatTransport());
-        if (useMqtt) {
-            builder.mqttBrokerUrl(mqttProperties.getBrokerUrl())
+        switch (protocol) {
+            case "MQTT" -> builder.mqttBrokerUrl(mqttProperties.getBrokerUrl())
                     .topicPrefix(mqttProperties.getTopicPrefix());
+            case "TCP" -> builder.tcpHost(properties.getTcpHost()).tcpPort(properties.getTcpPort());
+            case "HTTP" -> {
+                // 纯 HTTP 模式：心跳走 HTTP，指令靠轮询获取。
+            }
+            default -> log.warn("模拟器机器人 {} 协议 {} 不支持，回退到 HTTP",
+                    robot.getCode(), protocol);
         }
         RobotDeviceClient client = builder.build();
         state.setClient(client);
         client.onCommand(command -> handleCommand(state, command));
-        if (useMqtt) {
-            try {
-                client.start();
-            } catch (Exception e) {
-                log.warn("Simulator MQTT connect failed for robot {}: {}", robot.getCode(), e.getMessage());
-            }
+        try {
+            client.start();
+        } catch (Exception e) {
+            log.warn("模拟器 {} 传输方式启动失败 robot={}：{}",
+                    protocol, robot.getCode(), e.getMessage());
         }
         return state;
     }
@@ -171,7 +183,7 @@ public class RobotSimulator {
             }
             state.setLastHeartbeatAt(0);
         }
-        log.info("Simulator command robot={} commandId={} type={} -> {} ({})",
+        log.info("模拟器处理指令 robot={} commandId={} 类型={} -> {}（{}）",
                 state.getCode(), command.commandId(), command.type(), status, message);
         state.getClient().ackCommand(command.commandId(), status, message);
     }
@@ -187,7 +199,7 @@ public class RobotSimulator {
                 state.getClient().heartbeat(new RobotDeviceClient.Heartbeat(state.getBattery(),
                         round(state.getPositionX()), round(state.getPositionY()), state.getStatus(), state.getTaskId()));
             } catch (Exception e) {
-                log.warn("Simulator heartbeat failed robot={}: {}", state.getCode(), e.getMessage());
+                log.warn("模拟器心跳上报失败 robot={}：{}", state.getCode(), e.getMessage());
             }
             state.setLastHeartbeatAt(now);
         }
@@ -197,7 +209,7 @@ public class RobotSimulator {
             try {
                 applyTask(state, state.getClient().pollCurrentTask());
             } catch (Exception e) {
-                log.warn("Simulator poll task failed robot={}: {}", state.getCode(), e.getMessage());
+                log.warn("模拟器拉取任务失败 robot={}：{}", state.getCode(), e.getMessage());
             }
         }
 
@@ -302,7 +314,7 @@ public class RobotSimulator {
         }
         InspectionPoint point = pointMapper.selectById(state.getPointId());
         if (point == null) {
-            log.warn("Simulator point {} missing; clearing task for robot {}", state.getPointId(), state.getCode());
+            log.warn("模拟器点位 {} 不存在，清除机器人 {} 的任务", state.getPointId(), state.getCode());
             clearTask(state);
             return;
         }
@@ -312,14 +324,14 @@ public class RobotSimulator {
                 byte[] image = imageBuilder.build(state.getPointName(), reading, LocalDateTime.now());
                 state.getClient().uploadImage(state.getTaskId(), state.getCurrentSeq(), image, "image/png");
             } catch (Exception e) {
-                log.warn("Simulator image upload failed robot={} seq={}: {}",
+                log.warn("模拟器图片上传失败 robot={} seq={}：{}",
                         state.getCode(), state.getCurrentSeq(), e.getMessage());
             }
         }
         try {
             RobotDeviceClient.ResultResponse response = state.getClient()
                     .reportResult(state.getTaskId(), state.getCurrentSeq(), reading.doubleValue());
-            log.info("Simulator result robot={} task={} seq={} reading={} abnormal={} taskStatus={}",
+            log.info("模拟器上报结果 robot={} task={} seq={} 读数={} 异常={} 任务状态={}",
                     state.getCode(), state.getTaskId(), state.getCurrentSeq(), reading.toPlainString(),
                     response.isAbnormal(), response.taskStatus());
             state.setLastReportAttemptAt(0);
@@ -337,7 +349,7 @@ public class RobotSimulator {
             }
         } catch (Exception e) {
             state.setLastReportAttemptAt(now);
-            log.warn("Simulator report failed robot={} task={} seq={}: {}",
+            log.warn("模拟器结果上报失败 robot={} task={} seq={}：{}",
                     state.getCode(), state.getTaskId(), state.getCurrentSeq(), e.getMessage());
         }
     }

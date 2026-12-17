@@ -102,7 +102,7 @@ public class ImageStorageService {
                 Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
             }
         } catch (IOException e) {
-            log.error("Failed to store image for task={} seq={}", taskId, seq, e);
+            log.error("图片保存失败 task={} seq={}", taskId, seq, e);
             throw new BusinessException(500, ErrorCodes.INTERNAL_ERROR, "图片保存失败");
         }
         InspectionImage image = new InspectionImage();

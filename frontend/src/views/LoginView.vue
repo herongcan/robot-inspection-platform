@@ -72,7 +72,7 @@ async function submit() {
     const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/dashboard'
     router.push(redirect)
   } catch {
-    // Error message is shown by the HTTP interceptor.
+    // 错误提示由 HTTP 拦截器统一处理。
   } finally {
     loading.value = false
   }

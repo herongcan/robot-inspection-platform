@@ -9,8 +9,7 @@ import java.math.RoundingMode;
 import java.util.Random;
 
 /**
- * Generates simulated raw readings only. Alarm judgement always happens on
- * the platform side (AlarmEngine) using the task snapshot thresholds.
+ * 仅生成模拟的原始读数。告警判定始终在平台侧（AlarmEngine）依据任务快照中的阈值完成。
  */
 @Component
 public class ReadingSynthesizer {

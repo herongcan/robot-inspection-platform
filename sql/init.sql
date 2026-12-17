@@ -4,6 +4,9 @@
 -- 说明：本脚本只建表，不插入数据；默认账号与演示数据由后端启动时初始化（BCrypt 密码）
 -- ============================================================
 
+-- 强制客户端使用 utf8mb4，避免容器 locale 为 C 时 mysql 客户端默认 latin1 导致中文 COMMENT 二次编码乱码
+SET NAMES utf8mb4;
+
 CREATE DATABASE IF NOT EXISTS robot_inspection
   DEFAULT CHARACTER SET utf8mb4
   COLLATE utf8mb4_0900_ai_ci;
@@ -76,6 +79,7 @@ CREATE TABLE IF NOT EXISTS robot (
   code              VARCHAR(50)  NOT NULL COMMENT '机器人编号',
   name              VARCHAR(100) NOT NULL COMMENT '机器人名称',
   model             VARCHAR(100) NULL     COMMENT '型号',
+  protocol          VARCHAR(20)  NOT NULL DEFAULT 'MQTT' COMMENT '设备接入协议 MQTT/HTTP/TCP',
   access_token      VARCHAR(64)  NOT NULL COMMENT '设备接入令牌（X-Device-Token，创建时生成）',
   enabled           TINYINT      NOT NULL DEFAULT 1 COMMENT '1启用 0停用',
   status            VARCHAR(20)  NOT NULL DEFAULT 'OFFLINE' COMMENT 'ONLINE/OFFLINE/CHARGING/FAULT',
@@ -153,6 +157,27 @@ CREATE TABLE IF NOT EXISTS route_point (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='路线点位';
 
 -- ------------------------------------------------------------
+-- 5.1 巡检计划（计划与任务分离，按 cron 生成任务）
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS inspection_plan (
+  id            BIGINT       NOT NULL AUTO_INCREMENT,
+  name          VARCHAR(100) NOT NULL COMMENT '计划名称',
+  route_id      BIGINT       NOT NULL COMMENT '巡检路线',
+  cron          VARCHAR(100) NOT NULL COMMENT '6 位 Spring cron：秒 分 时 日 月 周',
+  enabled       TINYINT      NOT NULL DEFAULT 1 COMMENT '1启用 0停用',
+  next_fire_at  DATETIME     NULL     COMMENT '下一次触发时间',
+  last_fired_at DATETIME     NULL     COMMENT '最近触发时间',
+  last_result   VARCHAR(255) NULL     COMMENT '最近一次触发结果/跳过原因',
+  created_by    BIGINT       NOT NULL,
+  created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_plan_enabled_next (enabled, next_fire_at),
+  CONSTRAINT fk_plan_route FOREIGN KEY (route_id) REFERENCES inspection_route (id) ON DELETE RESTRICT,
+  CONSTRAINT fk_plan_creator FOREIGN KEY (created_by) REFERENCES sys_user (id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='巡检计划';
+
+-- ------------------------------------------------------------
 -- 6. 巡检任务
 -- ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS inspection_task (
@@ -161,6 +186,8 @@ CREATE TABLE IF NOT EXISTS inspection_task (
   name             VARCHAR(100) NOT NULL COMMENT '任务名称',
   robot_id         BIGINT       NOT NULL,
   route_id         BIGINT       NOT NULL,
+  plan_id          BIGINT       NULL     COMMENT '由巡检计划生成时记录计划 ID',
+  trigger_key      VARCHAR(120) NULL     COMMENT '计划触发幂等键 planId:fireAt',
   schedule_type    VARCHAR(20)  NOT NULL COMMENT 'IMMEDIATE / SCHEDULED',
   scheduled_at     DATETIME     NULL     COMMENT '定时执行时刻（SCHEDULED 必填）',
   status           VARCHAR(20)  NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING/RUNNING/COMPLETED/FAILED/CANCELLED',
@@ -176,11 +203,13 @@ CREATE TABLE IF NOT EXISTS inspection_task (
   updated_at       DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   UNIQUE KEY uk_task_no (task_no),
+  UNIQUE KEY uk_task_trigger (trigger_key),
   KEY idx_task_robot_status (robot_id, status),
   KEY idx_task_status_sched (status, scheduled_at),
   KEY idx_task_created (created_at),
   CONSTRAINT fk_task_robot FOREIGN KEY (robot_id) REFERENCES robot (id) ON DELETE RESTRICT,
   CONSTRAINT fk_task_route FOREIGN KEY (route_id) REFERENCES inspection_route (id) ON DELETE RESTRICT,
+  CONSTRAINT fk_task_plan FOREIGN KEY (plan_id) REFERENCES inspection_plan (id) ON DELETE SET NULL,
   CONSTRAINT fk_task_creator FOREIGN KEY (created_by) REFERENCES sys_user (id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='巡检任务';
 
@@ -237,6 +266,25 @@ CREATE TABLE IF NOT EXISTS inspection_image (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='巡检图片';
 
 -- ------------------------------------------------------------
+-- 8.1 告警规则（可配置操作符/阈值/级别，与点位内置阈值规则叠加）
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS alarm_rule (
+  id          BIGINT        NOT NULL AUTO_INCREMENT,
+  name        VARCHAR(100)  NOT NULL COMMENT '规则名称',
+  point_id    BIGINT        NOT NULL COMMENT '关联巡检点位',
+  operator    VARCHAR(10)   NOT NULL COMMENT 'GT/GTE/LT/LTE/EQ/NE',
+  threshold   DECIMAL(14,3) NOT NULL COMMENT '阈值',
+  alarm_level VARCHAR(20)   NOT NULL COMMENT 'WARNING / CRITICAL',
+  enabled     TINYINT       NOT NULL DEFAULT 1,
+  remark      VARCHAR(255)  NULL,
+  created_at  DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at  DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_rule_point_enabled (point_id, enabled),
+  CONSTRAINT fk_rule_point FOREIGN KEY (point_id) REFERENCES inspection_point (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='告警规则';
+
+-- ------------------------------------------------------------
 -- 9. 告警
 -- ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS alarm (
@@ -249,7 +297,14 @@ CREATE TABLE IF NOT EXISTS alarm (
   task_id         BIGINT       NOT NULL,
   point_id        BIGINT       NOT NULL,
   result_id       BIGINT       NOT NULL COMMENT '关联任务结果行，一条结果最多一条告警',
-  status          VARCHAR(20)  NOT NULL DEFAULT 'OPEN' COMMENT 'OPEN/ACKNOWLEDGED/CLOSED',
+  rule_id         BIGINT       NULL     COMMENT '命中的自定义规则 ID；内置阈值规则为空',
+  rule_key        VARCHAR(60)  NOT NULL DEFAULT 'THRESHOLD' COMMENT 'THRESHOLD 或 RULE:{id}',
+  active_key      VARCHAR(120) NULL     COMMENT '活动告警去重键 robotId:pointId:ruleKey；关闭/恢复后置空',
+  occurrence_count INT         NOT NULL DEFAULT 1 COMMENT '活动期间命中次数',
+  first_occurred_at DATETIME   NULL     COMMENT '首次异常时间',
+  last_occurred_at  DATETIME   NULL     COMMENT '最近异常时间',
+  recovered_at     DATETIME    NULL     COMMENT '读数恢复正常导致自动恢复的时间',
+  status          VARCHAR(20)  NOT NULL DEFAULT 'OPEN' COMMENT 'OPEN/ACKNOWLEDGED/CLOSED/RECOVERED',
   acknowledged_by BIGINT       NULL,
   acknowledged_at DATETIME     NULL,
   closed_by       BIGINT       NULL,
@@ -259,6 +314,7 @@ CREATE TABLE IF NOT EXISTS alarm (
   PRIMARY KEY (id),
   UNIQUE KEY uk_alarm_no (alarm_no),
   UNIQUE KEY uk_alarm_result (result_id),
+  UNIQUE KEY uk_alarm_active_key (active_key),
   KEY idx_alarm_status_level (status, alarm_level),
   KEY idx_alarm_created (created_at),
   KEY idx_alarm_robot (robot_id),
@@ -267,6 +323,7 @@ CREATE TABLE IF NOT EXISTS alarm (
   CONSTRAINT fk_alarm_task FOREIGN KEY (task_id) REFERENCES inspection_task (id) ON DELETE RESTRICT,
   CONSTRAINT fk_alarm_point FOREIGN KEY (point_id) REFERENCES inspection_point (id) ON DELETE RESTRICT,
   CONSTRAINT fk_alarm_result FOREIGN KEY (result_id) REFERENCES task_result (id) ON DELETE RESTRICT,
+  CONSTRAINT fk_alarm_rule FOREIGN KEY (rule_id) REFERENCES alarm_rule (id) ON DELETE SET NULL,
   CONSTRAINT fk_alarm_ack_user FOREIGN KEY (acknowledged_by) REFERENCES sys_user (id) ON DELETE RESTRICT,
   CONSTRAINT fk_alarm_close_user FOREIGN KEY (closed_by) REFERENCES sys_user (id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='巡检告警';

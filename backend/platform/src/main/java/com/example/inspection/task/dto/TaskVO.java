@@ -14,6 +14,7 @@ public class TaskVO {
     private String robotName;
     private Long routeId;
     private String routeName;
+    private Long planId;
     private String scheduleType;
     private LocalDateTime scheduledAt;
     private String status;

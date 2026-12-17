@@ -21,8 +21,11 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Platform-side MQTT publisher for device commands. Connects lazily and
- * keeps the connection alive so a broker restart does not fail startup.
+ * 平台侧 MQTT 指令发布器。延迟建立连接并保持连接存活，Broker 重启不会导致启动失败。
+ *
+ * <p>平台侧 MQTT 出站客户端：以 QoS 1 发布到 {@code {prefix}/{robotCode}/command}。
+ * 设备侧（开发期由 device-sdk 的 {@code RobotDeviceClient} 模拟，生产为真实机器人固件）
+ * 订阅该主题并返回 ACK。</p>
  */
 @Slf4j
 @Component
@@ -38,7 +41,7 @@ public class MqttCommandPublisher {
         try {
             ensureConnected();
         } catch (Exception e) {
-            log.warn("MQTT publisher initial connect failed (will retry on publish): {}", e.getMessage());
+            log.warn("MQTT 发布端首次连接失败（发布时将重试）：{}", e.getMessage());
         }
     }
 
@@ -61,7 +64,7 @@ public class MqttCommandPublisher {
             message.setRetained(false);
             client.publish(topic, message);
         } catch (Exception e) {
-            log.warn("MQTT publish command failed robot={} command={}: {}",
+            log.warn("MQTT 指令发布失败 robot={} command={}：{}",
                     robot.getCode(), command.getCommandNo(), e.getMessage());
             throw new IllegalStateException("MQTT publish failed: " + e.getMessage(), e);
         }
@@ -82,7 +85,7 @@ public class MqttCommandPublisher {
         options.setKeepAliveInterval(30);
         newClient.connect(options);
         this.client = newClient;
-        log.info("MQTT command publisher connected to {}", mqttProperties.getBrokerUrl());
+        log.info("MQTT 指令发布端已连接到 {}", mqttProperties.getBrokerUrl());
     }
 
     private void closeQuietly() {
@@ -93,7 +96,7 @@ public class MqttCommandPublisher {
                 }
                 client.close(true);
             } catch (MqttException ignored) {
-                // best effort
+                // 尽力而为，忽略异常
             } finally {
                 client = null;
             }

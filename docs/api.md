@@ -183,7 +183,7 @@
 `RobotVO`：
 ```json
 {
-  "id": 1, "code": "RBT-001", "name": "巡检机器人1号", "model": "RIP-X1",
+  "id": 1, "code": "RBT-001", "name": "巡检机器人1号", "model": "RIP-X1", "protocol": "MQTT",
   "enabled": true, "status": "ONLINE", "battery": 86,
   "positionX": 50.0, "positionY": 40.0, "lastHeartbeatAt": "2026-12-15 09:30:00",
   "remark": null,
@@ -200,16 +200,17 @@
 ### 4.3 新增机器人 `POST /api/robots` `robot:write`
 请求：
 ```json
-{ "code": "RBT-001", "name": "巡检机器人1号", "model": "RIP-X1", "remark": "" }
+{ "code": "RBT-001", "name": "巡检机器人1号", "model": "RIP-X1", "protocol": "MQTT", "remark": "" }
 ```
-校验：编号必填 1–50，仅字母/数字/`-`/`_`，唯一；名称必填 1–100；型号/备注 ≤100/255。初始 `status=OFFLINE`、`battery=100`、`enabled=true`、位置 (50,50)。服务端生成 32 位十六进制设备令牌。成功返回 `RobotVO` 并额外包含 `deviceToken`（设备接入令牌，仅本次返回）。
+校验：编号必填 1–50，仅字母/数字/`-`/`_`，唯一；名称必填 1–100；型号/备注 ≤100/255；`protocol` 可选 `MQTT/HTTP/TCP`（不传默认 `MQTT`）。初始 `status=OFFLINE`、`battery=100`、`enabled=true`、位置 (50,50)。服务端生成 32 位十六进制设备令牌。成功返回 `RobotVO` 并额外包含 `deviceToken`（设备接入令牌，仅本次返回）。
 
 ### 4.4 编辑机器人 `PUT /api/robots/{id}` `robot:write`
 请求：
 ```json
-{ "code": "RBT-001", "name": "巡检机器人1号", "model": "RIP-X1", "remark": "", "enabled": true }
+{ "code": "RBT-001", "name": "巡检机器人1号", "model": "RIP-X1", "protocol": "MQTT", "remark": "", "enabled": true }
 ```
 - 校验同新增；编号唯一（排除自身）。
+- `protocol` 可修改；修改后模拟器会在下一次刷新重建设备连接，并通过对应的 MQTT/TCP/HTTP 传输接入（生产设备需同步切换协议实现）。
 - 状态、电量、位置、心跳不可通过本接口修改。
 - `enabled` 由 true → false 时：机器人置 `OFFLINE`；该机器人未结束任务置 `FAILED`（`failReason="机器人已停用"`），未完成结果行置 `SKIPPED`，`finishedAt=now`。
 - 状态、电量、位置、心跳由设备通过 HTTP 心跳或 MQTT 心跳上报更新（见第 12、19 节）；`OFFLINE` 由调度引擎按心跳超时（15 秒）判定。
@@ -759,3 +760,99 @@ Broker：`localhost:1883`（Docker Compose 中 Mosquitto）；topic 前缀 `rip`
 - 非法 token、停用机器人、机器人不匹配、未知指令：消息丢弃并记录 WARN 日志（设备侧无 HTTP 响应；设备可在下一次心跳/任务接口发现异常）。
 - `START_CHARGE`/`STOP_CHARGE` 的业务含义由设备实现（模拟器：执行任务中拒绝开始充电；非充电中拒绝停止充电，返回 `FAILED` ACK 与原因）。
 - 设备 SDK 封装上述主题与校验；任务拉取、结果上报、图片上传仍使用第 12 节 HTTP 接口。
+- v0.4 起仅 `robot.protocol=MQTT` 的机器人接受 MQTT 心跳与 ACK；MQTT 只承载心跳/指令/ACK。
+
+---
+
+## 20. v0.4 增强接口
+
+### 20.1 HTTP 协议设备指令（拉取式）
+
+适用于 `robot.protocol=HTTP` 的设备。鉴权同 `/api/device/**`（`X-Device-Token`）。任务、结果、图片仍走第 12 节接口。
+
+#### 拉取下一条指令 `GET /api/device/commands/next`
+返回该机器人最早一条 `SENT` 指令；非 HTTP 协议设备返回 `data: null`。无指令时 `data: null`。
+```json
+{
+  "code": 0, "message": "ok",
+  "data": { "command": { "commandId": 12, "commandNo": "C20261215101000123", "type": "START_CHARGE", "params": null } }
+}
+```
+
+#### 回传指令 ACK `POST /api/device/commands/{commandId}/ack`
+```json
+{ "status": "ACKED", "message": "开始充电" }
+```
+`status` 仅 `ACKED`/`FAILED`；`message` ≤255；命令必须属于当前机器人；重复 ACK 幂等。成功 `data: null`；非法状态 40000。
+
+### 20.2 巡检计划 API
+
+权限复用 `task:read`（查询）与 `task:write`（增删改、立即执行）。
+
+| 方法/路径 | 说明 |
+|---|---|
+| `GET /api/plans?page&size&keyword&enabled` | 分页查询巡检计划 |
+| `GET /api/plans/{id}` | 计划详情 |
+| `POST /api/plans` | 创建计划 |
+| `PUT /api/plans/{id}` | 更新计划（重新计算 nextFireAt） |
+| `DELETE /api/plans/{id}` | 删除计划（已生成任务保留，planId 置空） |
+| `POST /api/plans/{id}/run-now` | 立即按该计划生成一次任务，返回 `TaskDetailVO` |
+
+创建/更新请求：
+```json
+{ "name": "每日例行巡检", "routeId": 1, "cron": "0 0 9 * * *", "enabled": true }
+```
+- `cron` 为 Spring 6 位表达式（秒 分 时 日 月 周），5 位 Unix cron 自动补前导 0 秒；非法表达式 40000。
+- 计划只指定路线，不指定机器人；触发时由评分策略自动选择在线、空闲、电量 ≥ 阈值且距离路线首点最近的机器人。
+- `PlanVO` 额外包含 `nextFireAt/lastFiredAt/lastResult`；最近结果会记录“已生成任务 … / 跳过：无可用机器人 / 幂等跳过”等。
+- 自动触发：启用且 `nextFireAt` 到期时生成 `IMMEDIATE` 任务，`triggerKey=plan:{planId}:{fireAt}` 唯一；若无可用机器人、路线停用则跳过本次（不补跑）。
+
+### 20.3 告警规则 API
+
+权限：查询 `alarm:read`，增删改 `alarm:write`。
+
+| 方法/路径 | 说明 |
+|---|---|
+| `GET /api/alarm-rules?page&size&pointId&enabled&keyword` | 分页查询规则 |
+| `GET /api/alarm-rules/{id}` | 规则详情 |
+| `POST /api/alarm-rules` | 创建规则 |
+| `PUT /api/alarm-rules/{id}` | 更新规则 |
+| `DELETE /api/alarm-rules/{id}` | 删除规则（历史告警 ruleId 置空、ruleKey 保留） |
+
+请求：
+```json
+{ "name": "主变温度预警", "pointId": 1, "operator": "GT", "threshold": 55, "alarmLevel": "WARNING", "enabled": true, "remark": "超过 55℃ 预警" }
+```
+- `operator`：`GT/GTE/LT/LTE/EQ/NE`；`alarmLevel`：`WARNING/CRITICAL`。
+- 开关量点位仅允许 `EQ/NE`，阈值只能 0/1；数值阈值最多 3 位小数。
+- 规则与点位内置阈值叠加，同结果命中多条取最高级别（CRITICAL > WARNING）；活动告警按 `robotId:pointId:ruleKey` 去重。
+
+### 20.4 告警字段与状态扩展
+
+`AlarmVO` / `AlarmDetailVO` 新增：`ruleId`、`ruleKey`（`THRESHOLD` 或 `RULE:{id}`）、`occurrenceCount`、`firstOccurredAt`、`lastOccurredAt`、`recoveredAt`。
+状态新增 `RECOVERED`（读数恢复正常自动恢复）：`OPEN → ACKNOWLEDGED → CLOSED`（人工）或 `OPEN/ACKNOWLEDGED → RECOVERED`（自动）；`RECOVERED/CLOSED` 不可确认/备注/关闭。告警查询支持 `status=RECOVERED`。
+
+### 20.5 WebSocket 事件扩展
+
+新增 `alarm.recovered`：
+```json
+{ "type": "alarm.recovered", "data": { "robotId": 1, "pointId": 1, "recoveredCount": 1, "recoveredAt": "2026-12-15 14:42:32" } }
+```
+`alarm.created` 仅新建活动告警时发送（载荷增加 `ruleKey`）；活动告警合并（occurrenceCount 增加）不发送事件。前端告警中心监听 `alarm.created` 与 `alarm.recovered` 刷新列表。
+
+### 20.6 TCP 行协议（端口 19000）
+
+`robot.protocol=TCP` 的设备连接 `tcp://<host>:19000`，每帧一行 UTF-8 JSON（换行分隔）。鉴权使用 `robotCode` + `token`；仅 TCP 协议机器人可用。
+
+| 方向 | 帧 |
+|---|---|
+| 设备→平台 | `{"type":"HEARTBEAT","robotCode":"RBT-002","token":"...","battery":90,"positionX":30,"positionY":40,"status":"ONLINE","taskId":null}` |
+| 设备→平台 | `{"type":"COMMAND_ACK","robotCode":"RBT-002","token":"...","commandId":12,"status":"ACKED","message":"完成"}` |
+| 平台→设备 | `{"msgType":"COMMAND","commandId":12,"commandNo":"C...","commandType":"START_CHARGE","params":null}` |
+| 设备→平台（可选） | `{"type":"HELLO","robotCode":"RBT-002","token":"..."}` → 平台回 `{"type":"HELLO_ACK","robotCode":"RBT-002"}` |
+
+设备发过心跳/HELLO 后登记连接；发送指令时若无连接则指令发送失败。任务/结果/图片仍走 HTTP 接口。TCP 适配器不提供 TLS；生产需在网关或网络层加保护。
+
+### 20.7 遥测批量消费（非接口变更，仅行为说明）
+
+遥测 `telemetry.ingest` 改为批量监听 + 手动 ACK（`app.telemetry.batch-size` 默认 50、并发 2–4、prefetch 100）：按机器人分组多行写 TDengine，MySQL 最新状态按事件时间防回退；TDengine/MySQL/事件全部成功后 `basicAck`，失败重试 3 次后 `basicNack(requeue=false)` 由 DLX 转入 `telemetry.dlq`。接口返回语义不变。

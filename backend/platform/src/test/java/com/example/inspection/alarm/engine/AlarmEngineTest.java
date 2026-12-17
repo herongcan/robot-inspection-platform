@@ -75,7 +75,7 @@ class AlarmEngineTest {
         AlarmEvaluation evaluation = engine.evaluate(
                 number(BigDecimal.ZERO, BigDecimal.ZERO, null, null),
                 new BigDecimal("-0.001"));
-        // normalMin == normalMax == 0 so -0.001 is below the normal minimum
+        // normalMin == normalMax == 0，因此 -0.001 低于正常范围下限
         assertTrue(evaluation.abnormal());
         assertEquals(AlarmLevel.WARNING, evaluation.level());
         assertTrue(evaluation.abnormalReason().contains("读数 -0.001 超出正常范围 [0.000, 0.000]"));

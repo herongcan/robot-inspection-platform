@@ -253,7 +253,7 @@ async function cancel(row: Task) {
     ElMessage.success('任务已取消')
     load()
   } catch {
-    // handled by interceptor
+    // 由拦截器统一处理
   }
 }
 

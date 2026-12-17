@@ -29,8 +29,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
 /**
- * MQTT protocol adapter (inbound): normalizes heartbeat and command-ACK
- * messages from devices into the same services used by the HTTP gateway.
+ * MQTT 协议适配器（入站）：将设备上报的心跳与指令 ACK 消息归一化到与 HTTP 网关相同的服务中。
+ *
+ * <p>平台侧 MQTT 订阅端（平台唯一的入站客户端）：单个客户端通过通配符
+ * {@code {prefix}/+/heartbeat} 与 {@code {prefix}/+/command/ack} 订阅所有机器人。
+ * 由于 cleanSession=true 会丢失订阅关系，其 {@code connectComplete} 在每次（重新）连接后都会重新订阅。
+ * 不要与 device-sdk 中模拟设备侧的 {@code RobotDeviceClient} 混淆，后者只订阅自己的
+ * {@code {prefix}/{robotCode}/command} 主题。</p>
  */
 @Slf4j
 @Component
@@ -59,13 +64,14 @@ public class MqttInboundListener {
                 }
                 client.close(true);
             } catch (MqttException ignored) {
-                // best effort
+                // 尽力而为，忽略异常
             }
         }
     }
 
     @Scheduled(fixedDelay = 10000)
     public void ensureConnected() {
+        System.out.println(" ensureConnected @Scheduled(fixedDelay = 10000)");
         if (connecting || (client != null && client.isConnected())) {
             return;
         }
@@ -75,7 +81,7 @@ public class MqttInboundListener {
                 try {
                     client.close(true);
                 } catch (MqttException ignored) {
-                    // best effort
+                    // 尽力而为，忽略异常
                 }
                 client = null;
             }
@@ -91,16 +97,18 @@ public class MqttInboundListener {
                 @Override
                 public void connectComplete(boolean reconnect, String serverURI) {
                     subscribe(newClient);
-                    log.info("MQTT inbound connected to {} (reconnect={})", serverURI, reconnect);
+                    log.info("MQTT 入站监听已连接到 {}（重连={}）", serverURI, reconnect);
                 }
 
                 @Override
                 public void connectionLost(Throwable cause) {
-                    log.warn("MQTT inbound connection lost: {}", cause == null ? "unknown" : cause.getMessage());
+                    log.warn("MQTT 入站连接断开：{}", cause == null ? "未知" : cause.getMessage());
                 }
 
                 @Override
                 public void messageArrived(String topic, MqttMessage message) {
+                    log.info("平台侧：MQTT 入站监听已连接到 {}）",topic);
+
                     handleMessage(topic, message);
                 }
 
@@ -112,7 +120,7 @@ public class MqttInboundListener {
             this.client = newClient;
             subscribe(newClient);
         } catch (MqttException e) {
-            log.warn("MQTT inbound connect failed (will retry): {}", e.getMessage());
+            log.warn("MQTT 入站连接失败（将重试）：{}", e.getMessage());
         } finally {
             connecting = false;
         }
@@ -123,9 +131,9 @@ public class MqttInboundListener {
             String prefix = mqttProperties.getTopicPrefix();
             mqttClient.subscribe(prefix + "/+/heartbeat", 0);
             mqttClient.subscribe(prefix + "/+/command/ack", 1);
-            log.info("MQTT inbound subscribed to {}/+/heartbeat and {}/+/command/ack", prefix, prefix);
+            log.info("MQTT 入站已订阅 {}/+/heartbeat 与 {}/+/command/ack", prefix, prefix);
         } catch (MqttException e) {
-            log.warn("MQTT inbound subscribe failed: {}", e.getMessage());
+            log.warn("MQTT 入站订阅失败：{}", e.getMessage());
         }
     }
 
@@ -143,28 +151,34 @@ public class MqttInboundListener {
             if (robot == null) {
                 return;
             }
+            log.info("MQTT 来消息了{}, {}）",topic,root);
+
             if ("heartbeat".equals(kind)) {
                 handleHeartbeat(robot, root);
             } else if ("command/ack".equals(kind)) {
                 handleCommandAck(robot, root);
             }
         } catch (Exception e) {
-            log.warn("MQTT message handling failed topic={}: {}", topic, e.getMessage());
+            log.warn("MQTT 消息处理失败 topic={}：{}", topic, e.getMessage());
         }
     }
 
     private Robot authenticate(String robotCode, String token) {
         if (token == null || token.isBlank()) {
-            log.warn("MQTT message rejected for robot {}: missing token", robotCode);
+            log.warn("MQTT 消息被拒绝 robot={}：缺少令牌", robotCode);
             return null;
         }
         Robot robot = robotMapper.selectOne(new LambdaQueryWrapper<Robot>().eq(Robot::getCode, robotCode));
         if (robot == null || !token.equals(robot.getAccessToken())) {
-            log.warn("MQTT message rejected for robot {}: invalid device token", robotCode);
+            log.warn("MQTT 消息被拒绝 robot={}：设备令牌无效", robotCode);
             return null;
         }
         if (robot.getEnabled() == null || robot.getEnabled() != 1) {
-            log.warn("MQTT message rejected for robot {}: robot disabled", robotCode);
+            log.warn("MQTT 消息被拒绝 robot={}：机器人已禁用", robotCode);
+            return null;
+        }
+        if (!"MQTT".equalsIgnoreCase(robot.getProtocol())) {
+            log.warn("MQTT 消息被拒绝 robot={}：配置的协议为 {}", robotCode, robot.getProtocol());
             return null;
         }
         return robot;
@@ -173,7 +187,7 @@ public class MqttInboundListener {
     private void handleHeartbeat(Robot robot, JsonNode root) {
         if (!root.hasNonNull("battery") || !root.hasNonNull("positionX") || !root.hasNonNull("positionY")
                 || !root.hasNonNull("status")) {
-            log.warn("MQTT heartbeat rejected for robot {}: missing fields", robot.getCode());
+            log.warn("MQTT 心跳被拒绝 robot={}：缺少字段", robot.getCode());
             return;
         }
         int battery = root.path("battery").asInt(-1);
@@ -190,7 +204,7 @@ public class MqttInboundListener {
         if (battery < 0 || battery > 100 || !validStatus
                 || positionX.compareTo(BigDecimal.ZERO) < 0 || positionX.compareTo(BigDecimal.valueOf(100)) > 0
                 || positionY.compareTo(BigDecimal.ZERO) < 0 || positionY.compareTo(BigDecimal.valueOf(100)) > 0) {
-            log.warn("MQTT heartbeat rejected for robot {}: invalid fields", robot.getCode());
+            log.warn("MQTT 心跳被拒绝 robot={}：字段非法", robot.getCode());
             return;
         }
         Long taskId = root.hasNonNull("taskId") ? root.path("taskId").asLong() : null;
@@ -199,7 +213,7 @@ public class MqttInboundListener {
 
     private void handleCommandAck(Robot robot, JsonNode root) {
         if (!root.hasNonNull("commandId") || !root.hasNonNull("status")) {
-            log.warn("MQTT command ACK rejected for robot {}: missing fields", robot.getCode());
+            log.warn("MQTT 指令 ACK 被拒绝 robot={}：缺少字段", robot.getCode());
             return;
         }
         long commandId = root.path("commandId").asLong(-1);

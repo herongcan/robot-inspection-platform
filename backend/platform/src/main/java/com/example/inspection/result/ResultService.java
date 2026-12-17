@@ -74,8 +74,8 @@ public class ResultService {
     }
 
     /**
-     * Builds the shared filter used by both the list API and Excel export.
-     * Returns null when a robot filter matches no tasks.
+     * 构建列表接口与 Excel 导出共用的筛选条件。
+     * 当机器人筛选条件匹配不到任务时返回 null。
      */
     public LambdaQueryWrapper<TaskResult> buildFilter(Long pointId, Long robotId, Long taskId, Boolean abnormal,
                                                       LocalDate dateFrom, LocalDate dateTo, String keyword) {

@@ -320,7 +320,7 @@ async function remove(row: Point) {
     ElMessage.success('点位已删除')
     load()
   } catch {
-    // handled by interceptor
+    // 由拦截器统一处理
   }
 }
 

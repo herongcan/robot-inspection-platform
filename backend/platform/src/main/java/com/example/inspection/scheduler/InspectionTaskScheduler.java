@@ -22,9 +22,8 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 /**
- * Minimal task scheduling engine (single process, one tick per second):
- * heartbeat timeout / FAULT detection and failing unfinished tasks, then
- * starting due PENDING tasks for ONLINE+enabled robots.
+ * 最小化任务调度引擎（单进程，每秒一次 tick）：
+ * 先做心跳超时/故障检测并终止未完成任务，再为 ONLINE 且已启用的机器人启动到期的 PENDING 任务。
  */
 @Slf4j
 @Component
@@ -45,17 +44,17 @@ public class InspectionTaskScheduler {
         try {
             detectOfflineAndFault();
         } catch (Exception e) {
-            log.error("Scheduler watchdog tick failed", e);
+            log.error("调度器看门狗轮询执行失败", e);
         }
         try {
             startDueTasks();
         } catch (Exception e) {
-            log.error("Scheduler dispatch tick failed", e);
+            log.error("调度器派发轮询执行失败", e);
         }
         try {
             commandService.failTimedOutCommands();
         } catch (Exception e) {
-            log.error("Scheduler command timeout tick failed", e);
+            log.error("调度器指令超时检查执行失败", e);
         }
     }
 
@@ -76,7 +75,7 @@ public class InspectionTaskScheduler {
                         .set(Robot::getStatus, RobotStatus.OFFLINE.name()));
                 if (updated > 0) {
                     failRunningTasks(robot.getId(), "机器人心跳超时");
-                    log.info("Robot {} marked OFFLINE (heartbeat timeout)", robot.getCode());
+                    log.info("机器人 {} 标记为离线（心跳超时）", robot.getCode());
                 }
                 continue;
             }
@@ -92,7 +91,7 @@ public class InspectionTaskScheduler {
                 .eq(InspectionTask::getStatus, TaskStatus.RUNNING.name()));
         for (InspectionTask task : running) {
             taskStateService.failTask(task.getId(), reason);
-            log.info("Task {} failed: {}", task.getTaskNo(), reason);
+            log.info("任务 {} 执行失败：{}", task.getTaskNo(), reason);
         }
     }
 
@@ -117,7 +116,7 @@ public class InspectionTaskScheduler {
                 continue;
             }
             if (taskStateService.startTask(task.getId())) {
-                log.info("Task {} started (robot {})", task.getTaskNo(), robot.getCode());
+                log.info("任务 {} 已启动（机器人 {}）", task.getTaskNo(), robot.getCode());
             }
         }
     }

@@ -67,6 +67,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '任务详情', permission: 'task:read', hidden: true }
       },
       {
+        path: 'plans',
+        name: 'plans',
+        component: () => import('@/views/PlansView.vue'),
+        meta: { title: '巡检计划', permission: 'task:read', icon: 'Timer' }
+      },
+      {
         path: 'results',
         name: 'results',
         component: () => import('@/views/ResultsView.vue'),
@@ -77,6 +83,12 @@ const routes: RouteRecordRaw[] = [
         name: 'alarms',
         component: () => import('@/views/AlarmsView.vue'),
         meta: { title: '告警中心', permission: 'alarm:read', icon: 'Bell' }
+      },
+      {
+        path: 'alarm-rules',
+        name: 'alarm-rules',
+        component: () => import('@/views/AlarmRulesView.vue'),
+        meta: { title: '告警规则', permission: 'alarm:read', icon: 'Warning' }
       },
       {
         path: 'users',

@@ -130,7 +130,7 @@ async function loadDetail() {
       stopPolling()
     }
   } catch {
-    // handled by interceptor
+    // 由拦截器统一处理
   } finally {
     loadingTask = false
   }
@@ -154,7 +154,7 @@ async function cancelCurrent() {
     ElMessage.success('任务已取消')
     loadDetail()
   } catch {
-    // handled by interceptor
+    // 由拦截器统一处理
   }
 }
 

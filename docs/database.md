@@ -7,7 +7,7 @@
 | 字符集 | `utf8mb4` / `utf8mb4_0900_ai_ci` |
 | 时区 | Asia/Shanghai |
 | 建表脚本 | [`sql/init.sql`](../sql/init.sql)（MySQL）、[`sql/tdengine-init.sql`](../sql/tdengine-init.sql)（TDengine） |
-| 版本 | v0.3（2026-12-15，求职增强版） |
+| 版本 | v0.4（2026-12-15，四模块增强版） |
 
 ## 1. 设计约定
 
@@ -39,6 +39,11 @@ erDiagram
     inspection_route ||--o{ inspection_task : "route_id"
     inspection_route ||--o{ route_point : "route_id"
     inspection_point ||--o{ route_point : "point_id"
+    inspection_route ||--o{ inspection_plan : "route_id"
+    sys_user ||--o{ inspection_plan : "created_by"
+    inspection_plan ||--o{ inspection_task : "plan_id"
+    inspection_point ||--o{ alarm_rule : "point_id"
+    alarm_rule ||--o{ alarm : "rule_id"
 
     inspection_task ||--o{ task_result : "task_id"
     inspection_point ||--o{ task_result : "point_id"
@@ -63,10 +68,12 @@ erDiagram
 | `inspection_point` | 巡检点位（类型、阈值、坐标、拍照） |
 | `inspection_route` | 巡检路线 |
 | `route_point` | 路线点位（有序、停留秒数） |
+| `inspection_plan` | 巡检计划（cron、下次/最近触发、最近结果） |
 | `inspection_task` | 巡检任务 |
 | `task_result` | 任务结果行 = 点位快照 + 执行结果 |
 | `inspection_image` | 巡检图片 |
 | `alarm` | 告警 |
+| `alarm_rule` | 告警规则（操作符/阈值/级别，v0.4） |
 | `alarm_handle` | 告警处理记录 |
 | `device_command` | 设备指令（充电等，状态与 ACK） |
 
@@ -98,6 +105,7 @@ TDengine：`rip_telemetry` 库，超级表 `stb_robot_telemetry`（每台机器�
 | code | VARCHAR(50) | 是 | - | 机器人编号，唯一 |
 | name | VARCHAR(100) | 是 | - | 名称 |
 | model | VARCHAR(100) | 否 | NULL | 型号 |
+| protocol | VARCHAR(20) | 是 | `MQTT` | 设备接入协议：`MQTT` / `HTTP` / `TCP`（决定心跳、指令、ACK 通道） |
 | access_token | VARCHAR(64) | 是 | - | 设备接入令牌（32 位十六进制，创建时生成；仅创建/重置接口返回） |
 | enabled | TINYINT | 是 | 1 | 1 启用 / 0 停用（停用不心跳、不接任务） |
 | status | VARCHAR(20) | 是 | `OFFLINE` | `ONLINE` / `OFFLINE` / `CHARGING` / `FAULT`（设备心跳上报；`OFFLINE` 由调度引擎超时判定） |
@@ -171,6 +179,8 @@ TDengine：`rip_telemetry` 库，超级表 `stb_robot_telemetry`（每台机器�
 | name | VARCHAR(100) | 是 | - | 任务名称 |
 | robot_id | BIGINT | 是 | - | 机器人，FK → `robot.id`（删除限制） |
 | route_id | BIGINT | 是 | - | 路线，FK → `inspection_route.id`（删除限制） |
+| plan_id | BIGINT | 否 | NULL | 由巡检计划生成时记录来源计划，FK → `inspection_plan.id`（计划删除置空） |
+| trigger_key | VARCHAR(120) | 否 | NULL | 计划触发的幂等键 `plan:{planId}:{fireAt}` |
 | schedule_type | VARCHAR(20) | 是 | - | `IMMEDIATE` / `SCHEDULED` |
 | scheduled_at | DATETIME | 否 | NULL | 定时时刻（SCHEDULED 必填，且晚于创建时间） |
 | status | VARCHAR(20) | 是 | `PENDING` | `PENDING` / `RUNNING` / `COMPLETED` / `FAILED` / `CANCELLED` |
@@ -184,11 +194,12 @@ TDengine：`rip_telemetry` 库，超级表 `stb_robot_telemetry`（每台机器�
 | remark | VARCHAR(255) | 否 | NULL | 备注 |
 | created_at / updated_at | DATETIME | 是 | CURRENT_TIMESTAMP | 时间戳 |
 
-索引：`uk_task_no(task_no)`、`idx_task_robot_status(robot_id, status)`、`idx_task_status_sched(status, scheduled_at)`、`idx_task_created(created_at)`。
+索引：`uk_task_no(task_no)`、`uk_task_trigger(trigger_key)`（唯一，NULL 可多行）、`idx_task_robot_status(robot_id, status)`、`idx_task_status_sched(status, scheduled_at)`、`idx_task_created(created_at)`。
 状态流转约束（Service 层）：
 - 创建：校验机器人启用、路线启用且有点位、机器人无 `PENDING`/`RUNNING` 任务；`IMMEDIATE` 要求机器人 `ONLINE`；生成快照结果行。
 - 取消：仅 `PENDING` / `RUNNING`；剩余结果行置 `SKIPPED`。
 - 失败：`RUNNING` 且机器人心跳超时。
+- 计划生成：`trigger_key` 唯一键 + 先查后插幂等；计划任务 `schedule_type=IMMEDIATE`，进入常规调度。
 
 ### 4.7 `task_result` 任务结果行
 
@@ -240,12 +251,19 @@ TDengine：`rip_telemetry` 库，超级表 `stb_robot_telemetry`（每台机器�
 | title | VARCHAR(200) | 是 | - | 标题，如「1号主变温度 读数异常」 |
 | description | VARCHAR(500) | 否 | NULL | 说明，含读数与范围 |
 | robot_id / task_id / point_id / result_id | BIGINT | 是 | - | 来源引用（均为删除限制外键） |
-| status | VARCHAR(20) | 是 | `OPEN` | `OPEN` / `ACKNOWLEDGED` / `CLOSED` |
+| rule_id | BIGINT | 否 | NULL | 命中的自定义规则，FK → `alarm_rule.id`（删除置空）；内置阈值规则为空 |
+| rule_key | VARCHAR(60) | 是 | `THRESHOLD` | `THRESHOLD` 或 `RULE:{id}` |
+| active_key | VARCHAR(120) | 否 | NULL | 活动告警去重键 `robotId:pointId:ruleKey`；关闭/恢复后置空 |
+| occurrence_count | INT | 是 | 1 | 活动期间命中次数 |
+| first_occurred_at / last_occurred_at | DATETIME | 否 | NULL | 首次/最近异常时间 |
+| recovered_at | DATETIME | 否 | NULL | 读数恢复正常自动恢复的时间 |
+| status | VARCHAR(20) | 是 | `OPEN` | `OPEN` / `ACKNOWLEDGED` / `CLOSED` / `RECOVERED` |
 | acknowledged_by / acknowledged_at | BIGINT / DATETIME | 否 | NULL | 确认人与时间 |
 | closed_by / closed_at | BIGINT / DATETIME | 否 | NULL | 关闭人与时间 |
 | created_at / updated_at | DATETIME | 是 | CURRENT_TIMESTAMP | 时间戳 |
 
-索引：`uk_alarm_no`、`uk_alarm_result(result_id)`（一条结果最多一条告警）、`idx_alarm_status_level(status, alarm_level)`、`idx_alarm_created(created_at)`、`idx_alarm_robot`、`idx_alarm_point`。
+索引：`uk_alarm_no`、`uk_alarm_result(result_id)`（一条结果最多一条告警）、`uk_alarm_active_key(active_key)`、`idx_alarm_status_level(status, alarm_level)`、`idx_alarm_created(created_at)`、`idx_alarm_robot`、`idx_alarm_point`。
+生命周期：异常命中活动告警 → 次数+1；无活动 → 新建 OPEN；读数完全正常 → 该机器人+点位活动告警置 RECOVERED 并清空 active_key；人工关闭清空 active_key；关闭/恢复后再次异常生成新告警。
 触发规则（模拟器/结果写入时生成）：见 PRD F8。
 
 ### 4.10 `alarm_handle` 告警处理记录
@@ -317,12 +335,45 @@ TDengine：`rip_telemetry` 库，超级表 `stb_robot_telemetry`（每台机器�
 索引：`uk_command_no(command_no)`、`idx_command_robot_status(robot_id, status)`、`idx_command_created(created_at)`。
 状态流转：`PENDING → SENT → ACKED|FAILED`；`PENDING/SENT` 超过 30 秒由调度引擎置 `FAILED`；重复 ACK 幂等。
 
+### 4.15 `inspection_plan` 巡检计划（v0.4）
+
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|
+| id | BIGINT AI | 是 | - | 主键 |
+| name | VARCHAR(100) | 是 | - | 计划名称 |
+| route_id | BIGINT | 是 | - | 路线，FK → `inspection_route.id`（删除限制） |
+| cron | VARCHAR(100) | 是 | - | Spring cron（6 位；5 位自动补秒） |
+| enabled | TINYINT | 是 | 1 | 1 启用 / 0 停用 |
+| next_fire_at | DATETIME | 否 | NULL | 下一次触发时间 |
+| last_fired_at | DATETIME | 否 | NULL | 最近触发时间 |
+| last_result | VARCHAR(255) | 否 | NULL | 最近触发结果/跳过原因 |
+| created_by | BIGINT | 是 | - | 创建人，FK → `sys_user.id` |
+| created_at / updated_at | DATETIME | 是 | CURRENT_TIMESTAMP | 时间戳 |
+
+索引：`idx_plan_enabled_next(enabled, next_fire_at)`。计划生成任务时任务 `plan_id` 关联本表、`trigger_key` 保证幂等；删除计划时任务 `plan_id` 置空但保留任务。
+
+### 4.16 `alarm_rule` 告警规则（v0.4）
+
+| 字段 | 类型 | 必填 | 默认 | 说明 |
+|---|---|---|---|---|
+| id | BIGINT AI | 是 | - | 主键 |
+| name | VARCHAR(100) | 是 | - | 规则名称 |
+| point_id | BIGINT | 是 | - | 点位，FK → `inspection_point.id`（点位删除级联） |
+| operator | VARCHAR(10) | 是 | - | `GT` / `GTE` / `LT` / `LTE` / `EQ` / `NE` |
+| threshold | DECIMAL(14,3) | 是 | - | 阈值；开关量只能 0/1 |
+| alarm_level | VARCHAR(20) | 是 | - | `WARNING` / `CRITICAL` |
+| enabled | TINYINT | 是 | 1 | 1 启用 / 0 停用 |
+| remark | VARCHAR(255) | 否 | NULL | 备注 |
+| created_at / updated_at | DATETIME | 是 | CURRENT_TIMESTAMP | 时间戳 |
+
+索引：`idx_rule_point_enabled(point_id, enabled)`。规则与点位内置阈值叠加生效；同结果命中多条时取最高级别。
+
 ## 5. 初始化与种子数据
 
 - `sql/init.sql` 仅建表，不写死账号密码（避免 BCrypt 哈希硬编码）。
 - 后端启动时 `DataInitializer`（仅在对应记录不存在时创建）：
   1. 预置角色 `ADMIN`、`OPERATOR` 与权限码（见架构文档第 4.2 节，及 `sys_permission`/`sys_role_permission`）；创建 `admin / admin123`（ADMIN）、`operator / operator123`（OPERATOR），BCrypt 加密；
-  2. 当 `app.demo-data=true`（默认）且机器人表为空时创建演示数据：2 台机器人（`RBT-001`、`RBT-002`，自动生成设备令牌）、4 个点位（温度数值含阈值与拍照、湿度数值、柜门开关量、指示灯开关量）、1–2 条路线（`例行巡检路线` 含 3 个点位等）。
+  2. 当 `app.demo-data=true`（默认）且机器人表为空时创建演示数据：2 台机器人（`RBT-001` 协议 MQTT、`RBT-002` 协议 TCP，自动生成设备令牌）、4 个点位（温度数值含阈值与拍照、湿度数值、柜门开关量、指示灯开关量）、2 条路线（主变区域路线、开关柜路线）、1 个计划（`每日例行巡检`，`0 0 9 * * *`，启用，下次触发次日 09:00）。
 - 演示数据创建失败不影响启动，仅记录日志。
 
 ## 6. 删除与引用规则汇总
@@ -335,6 +386,8 @@ TDengine：`rip_telemetry` 库，超级表 `stb_robot_telemetry`（每台机器�
 | 路线 | 未被任何任务引用 | 409 + 提示，可仅停用 |
 | 路线点位 | 随路线删除级联，或编辑时替换 | - |
 | 任务/结果/告警/指令 | 不提供删除接口，保留历史 | - |
+| 巡检计划 | 可删除；已生成任务保留（`plan_id` 置空） | - |
+| 告警规则 | 可删除；历史告警 `rule_id` 置空、`rule_key` 保留 | - |
 
 ## 7. 统计口径（供仪表盘使用）
 
@@ -355,13 +408,13 @@ v0.3 求职增强版结论（**反转 v0.2 的“不存遥测历史”**）：**
   - 全局按执行时间倒序/筛选：走 `idx_result_executed(executed_at)`；
   - 按任务查看明细：走 `uk_result_task_seq(task_id, seq)`。
 - **告警**：稀疏事件，存 `alarm`，按 `created_at` 查询。
-- **不建 MySQL `robot_telemetry` 表**，避免秒级数据与业务表竞争；TDengine 故障时消息进入 RabbitMQ DLQ，不影响核心任务/告警流程。
+- **不建 MySQL `robot_telemetry` 表**，避免秒级数据与业务表竞争；TDengine 故障时遥测批次由消费者重试 3 次后进入 RabbitMQ DLQ，不影响核心任务/告警流程。
 - Redis 只保存最新遥测缓存（加速监控展示），不做历史存储。
 
 ## 9. TDengine 数据模型（遥测）
 
 - 库：`rip_telemetry`，`KEEP 30`；超级表：`stb_robot_telemetry`；每台机器人一个子表 `robot_telemetry_{robotId}`。
-- 写入：`TelemetryConsumer` 从 RabbitMQ 逐条消费，执行 `INSERT INTO robot_telemetry_{id} USING stb_robot_telemetry TAGS (robotId, robotCode) VALUES (...)`（时间戳为 epoch 毫秒）；同时回写 MySQL `robot` 最新状态。失败重试 3 次后进入 DLQ。
+- 写入：`TelemetryConsumer` 从 RabbitMQ 批量消费（默认 50 条/批，2–4 并发，手动 ACK），按机器人分组执行多行 `INSERT INTO robot_telemetry_{id} USING stb_robot_telemetry TAGS (robotId, robotCode) VALUES (...),(...)`（时间戳为 epoch 毫秒）；每批每机器人取最新事件回写 MySQL `robot` 最新状态（`last_heartbeat_at` 按事件时间防回退）。成功后 `basicAck`；批次失败重试 3 次后 `basicNack(requeue=false)` 经 DLX 进入 DLQ。
 - 字段：`ts`、`battery`、`position_x`、`position_y`、`status`、`task_id`；标签：`robot_id`、`robot_code`。
 - 查询：按 `robot_id` + 时间范围 + `INTERVAL`（`1m`/`5m`/`1h`）聚合，返回平均电量与平均坐标；详见 API 文档遥测接口。
 - 保留期到期自动清理；MVP 不做降采样任务、多级存储与告警规则存 TSDB。初始化脚本见 [`sql/tdengine-init.sql`](../sql/tdengine-init.sql)。

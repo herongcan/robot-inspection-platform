@@ -48,7 +48,7 @@ public class TelemetryQueryService {
         if (Duration.between(start, end).toSeconds() > 7L * 24 * 3600) {
             throw BusinessException.badRequest("时间范围不能超过 7 天");
         }
-        // Use epoch-millisecond bounds so the query does not depend on the TDengine server time zone.
+        // 使用毫秒时间戳边界，使查询不依赖 TDengine 服务端时区。
         long fromMillis = start.atZone(ZONE).toInstant().toEpochMilli();
         long toMillis = end.atZone(ZONE).toInstant().toEpochMilli();
         String sql = "SELECT _wstart AS ts, AVG(battery) AS battery, AVG(position_x) AS position_x, "
@@ -65,7 +65,7 @@ public class TelemetryQueryService {
                 }
             }
         } catch (Exception e) {
-            log.warn("Telemetry query failed robot={}: {}", robotId, e.getMessage());
+            log.warn("遥测查询失败 robot={}：{}", robotId, e.getMessage());
             throw BusinessException.unavailable("时序服务暂不可用");
         }
         return new TelemetrySeriesVO(robotId, normalizedInterval, start, end, points);
@@ -82,7 +82,7 @@ public class TelemetryQueryService {
         try {
             return OffsetDateTime.parse(text).atZoneSameInstant(ZONE).toLocalDateTime().format(FMT);
         } catch (Exception ignored) {
-            // try local datetime formats below
+            // 依次尝试下面的本地时间格式
         }
         try {
             return LocalDateTime.parse(text.replace(' ', 'T')).format(FMT);

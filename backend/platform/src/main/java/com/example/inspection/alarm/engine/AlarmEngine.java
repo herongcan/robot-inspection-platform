@@ -10,8 +10,8 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 
 /**
- * Pure rule evaluator: task-result snapshot + reported reading -> evaluation.
- * It never touches the database and never decides the alarm lifecycle.
+ * 纯规则评估器：任务结果快照 + 上报读数 -> 评估结果。
+ * 不访问数据库，也不决定告警生命周期。
  */
 @Component
 public class AlarmEngine {

@@ -3,8 +3,9 @@ package com.example.inspection.pipeline;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.example.inspection.alarm.AlarmService;
-import com.example.inspection.alarm.engine.AlarmEngine;
+import com.example.inspection.alarm.engine.AlarmDecision;
 import com.example.inspection.alarm.engine.AlarmEvaluation;
+import com.example.inspection.alarm.engine.AlarmEvaluationService;
 import com.example.inspection.common.BusinessException;
 import com.example.inspection.common.enums.ResultStatus;
 import com.example.inspection.common.enums.TaskStatus;
@@ -26,9 +27,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Real-time result processing pipeline: validate -> alarm engine -> persist
- * result/alarm -> advance the next point or complete the task, all in one
- * database transaction. Idempotent on (taskId, seq) already-DONE reports.
+ * 实时结果处理流水线：校验 -> 告警引擎 -> 持久化结果/告警 -> 推进下一个点位或结束任务，
+ * 全部在同一个数据库事务中完成。对已处于 DONE 的 (taskId, seq) 上报幂等。
  */
 @Slf4j
 @Service
@@ -39,7 +39,7 @@ public class ResultReportService {
 
     private final InspectionTaskMapper taskMapper;
     private final TaskResultMapper resultMapper;
-    private final AlarmEngine alarmEngine;
+    private final AlarmEvaluationService alarmEvaluationService;
     private final AlarmService alarmService;
     private final EventPublisher eventPublisher;
 
@@ -66,7 +66,8 @@ public class ResultReportService {
         validateReading(result, readingValue);
 
         LocalDateTime now = LocalDateTime.now();
-        AlarmEvaluation evaluation = alarmEngine.evaluate(result, readingValue);
+        AlarmDecision decision = alarmEvaluationService.evaluate(result, readingValue);
+        AlarmEvaluation evaluation = decision.evaluation();
         int updated = resultMapper.update(null, new LambdaUpdateWrapper<TaskResult>()
                 .eq(TaskResult::getId, result.getId())
                 .eq(TaskResult::getStatus, ResultStatus.RUNNING.name())
@@ -99,8 +100,7 @@ public class ResultReportService {
 
         int completedPoints = (task.getCompletedPoints() == null ? 0 : task.getCompletedPoints()) + 1;
         int alarmCount = task.getAlarmCount() == null ? 0 : task.getAlarmCount();
-        if (evaluation.abnormal()) {
-            alarmService.createForResult(task, robot.getId(), result, readingValue, evaluation);
+        if (alarmService.handleResult(task, robot.getId(), result, readingValue, decision)) {
             alarmCount++;
         }
         String taskStatus = next == null ? TaskStatus.COMPLETED.name() : TaskStatus.RUNNING.name();
@@ -127,7 +127,7 @@ public class ResultReportService {
         progress.put("currentPointName", next == null ? null : next.getPointName());
         eventPublisher.publishAfterCommit("task.progress", progress);
 
-        log.info("Result reported taskId={} seq={} reading={} abnormal={} taskStatus={}",
+        log.info("任务结果已上报 taskId={} seq={} 读数={} 异常={} 任务状态={}",
                 taskId, seq, readingValue, evaluation.abnormal(), taskStatus);
         return new ResultReportResponse(seq.intValue(), evaluation.abnormal(), taskStatus, completedPoints,
                 task.getTotalPoints(), next == null ? null : next.getSeq());

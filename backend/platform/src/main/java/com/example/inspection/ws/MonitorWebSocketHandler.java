@@ -26,13 +26,13 @@ public class MonitorWebSocketHandler extends TextWebSocketHandler {
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
         sessions.put(session.getId(), session);
-        log.info("WebSocket connected: {} (online sessions={})", session.getId(), sessions.size());
+        log.info("WebSocket 已连接：{}（在线会话数={}）", session.getId(), sessions.size());
     }
 
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
         sessions.remove(session.getId());
-        log.info("WebSocket closed: {} ({})", session.getId(), status);
+        log.info("WebSocket 已关闭：{}（{}）", session.getId(), status);
     }
 
     @Override
@@ -41,7 +41,7 @@ public class MonitorWebSocketHandler extends TextWebSocketHandler {
         try {
             session.close(CloseStatus.SERVER_ERROR);
         } catch (IOException ignored) {
-            // best effort
+            // 尽力而为，忽略异常
         }
     }
 
@@ -50,7 +50,7 @@ public class MonitorWebSocketHandler extends TextWebSocketHandler {
         try {
             payload = objectMapper.writeValueAsString(event);
         } catch (JsonProcessingException e) {
-            log.warn("Failed to serialize WebSocket event type={}: {}", event.type(), e.getMessage());
+            log.warn("WebSocket 事件序列化失败 type={}：{}", event.type(), e.getMessage());
             return;
         }
         TextMessage message = new TextMessage(payload);
@@ -65,7 +65,7 @@ public class MonitorWebSocketHandler extends TextWebSocketHandler {
                 }
             } catch (Exception e) {
                 sessions.remove(session.getId());
-                log.debug("WebSocket send failed session={}: {}", session.getId(), e.getMessage());
+                log.debug("WebSocket 发送失败 session={}：{}", session.getId(), e.getMessage());
             }
         });
     }

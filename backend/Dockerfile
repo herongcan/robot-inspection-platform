@@ -11,7 +11,7 @@ FROM eclipse-temurin:17-jre
 WORKDIR /app
 COPY --from=build /workspace/platform/target/platform-0.1.0.jar app.jar
 RUN mkdir -p /app/data/images
-EXPOSE 8080
+EXPOSE 8080 19000
 ENV IMAGE_DIR=/app/data/images TZ=Asia/Shanghai
 HEALTHCHECK --interval=10s --timeout=3s --start-period=40s --retries=12 \
   CMD curl -fsS http://localhost:8080/actuator/health || exit 1

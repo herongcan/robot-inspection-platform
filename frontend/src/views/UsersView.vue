@@ -201,7 +201,7 @@ async function resetPassword(row: UserVO) {
     await resetUserPassword(row.id, result.value)
     ElMessage.success('密码已重置')
   } catch {
-    // cancelled
+    // 已取消
   }
 }
 
@@ -216,7 +216,7 @@ async function remove(row: UserVO) {
     ElMessage.success('用户已删除')
     load()
   } catch {
-    // handled by interceptor
+    // 由拦截器统一处理
   }
 }
 

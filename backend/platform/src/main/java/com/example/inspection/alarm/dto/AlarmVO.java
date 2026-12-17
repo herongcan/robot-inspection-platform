@@ -21,6 +21,12 @@ public class AlarmVO {
     private Long pointId;
     private String pointName;
     private Long resultId;
+    private Long ruleId;
+    private String ruleKey;
+    private Integer occurrenceCount;
+    private LocalDateTime firstOccurredAt;
+    private LocalDateTime lastOccurredAt;
+    private LocalDateTime recoveredAt;
     private BigDecimal readingValue;
     private String unit;
     private LocalDateTime createdAt;

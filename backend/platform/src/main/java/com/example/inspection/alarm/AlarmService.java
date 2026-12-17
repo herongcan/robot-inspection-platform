@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.example.inspection.alarm.dto.AlarmDetailVO;
 import com.example.inspection.alarm.dto.AlarmHandleVO;
 import com.example.inspection.alarm.dto.AlarmVO;
+import com.example.inspection.alarm.engine.AlarmDecision;
 import com.example.inspection.alarm.engine.AlarmEvaluation;
 import com.example.inspection.alarm.entity.Alarm;
 import com.example.inspection.alarm.entity.AlarmHandle;
@@ -28,8 +29,10 @@ import com.example.inspection.task.entity.TaskResult;
 import com.example.inspection.task.mapper.InspectionTaskMapper;
 import com.example.inspection.task.mapper.TaskResultMapper;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -49,6 +52,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class AlarmService {
@@ -69,13 +73,27 @@ public class AlarmService {
     private String imageUrlPrefix;
 
     /**
-     * Called by the result processing pipeline inside its transaction.
+     * 由结果处理流水线在其事务内部调用。
      */
     @Transactional
-    public Alarm createForResult(InspectionTask task, Long robotId, TaskResult result,
-                                 BigDecimal readingValue, AlarmEvaluation evaluation) {
-        if (!evaluation.abnormal()) {
-            return null;
+    public boolean handleResult(InspectionTask task, Long robotId, TaskResult result,
+                                BigDecimal readingValue, AlarmDecision decision) {
+        if (!decision.abnormal()) {
+            recoverActiveAlarms(robotId, result.getPointId());
+            return false;
+        }
+        AlarmEvaluation evaluation = decision.evaluation();
+        LocalDateTime now = LocalDateTime.now();
+        String ruleKey = decision.ruleKey() == null ? "THRESHOLD" : decision.ruleKey();
+        String activeKey = robotId + ":" + result.getPointId() + ":" + ruleKey;
+        Alarm active = alarmMapper.selectOne(new LambdaQueryWrapper<Alarm>()
+                .eq(Alarm::getActiveKey, activeKey)
+                .last("LIMIT 1"));
+        if (active != null) {
+            bumpActiveAlarm(active, evaluation, now);
+            log.info("活跃告警 {} 已合并：robot={} point={} rule={} 发生次数",
+                    active.getAlarmNo(), robotId, result.getPointId(), ruleKey);
+            return false;
         }
         Alarm alarm = new Alarm();
         alarm.setAlarmNo(generateAlarmNo());
@@ -87,19 +105,69 @@ public class AlarmService {
         alarm.setPointId(result.getPointId());
         alarm.setResultId(result.getId());
         alarm.setStatus(AlarmStatus.OPEN.name());
-        LocalDateTime now = LocalDateTime.now();
+        alarm.setRuleId(decision.ruleId());
+        alarm.setRuleKey(ruleKey);
+        alarm.setActiveKey(activeKey);
+        alarm.setOccurrenceCount(1);
+        alarm.setFirstOccurredAt(now);
+        alarm.setLastOccurredAt(now);
         alarm.setCreatedAt(now);
         alarm.setUpdatedAt(now);
-        alarmMapper.insert(alarm);
+        try {
+            alarmMapper.insert(alarm);
+        } catch (DuplicateKeyException e) {
+            Alarm concurrent = alarmMapper.selectOne(new LambdaQueryWrapper<Alarm>()
+                    .eq(Alarm::getActiveKey, activeKey)
+                    .last("LIMIT 1"));
+            if (concurrent == null) {
+                throw e;
+            }
+            bumpActiveAlarm(concurrent, evaluation, now);
+            return false;
+        }
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("alarmId", alarm.getId());
         event.put("alarmNo", alarm.getAlarmNo());
         event.put("alarmLevel", alarm.getAlarmLevel());
         event.put("title", alarm.getTitle());
+        event.put("ruleKey", ruleKey);
         event.put("status", alarm.getStatus());
         event.put("createdAt", now.format(TIME_FORMAT));
         eventPublisher.publishAfterCommit("alarm.created", event);
-        return alarm;
+        return true;
+    }
+
+    private void bumpActiveAlarm(Alarm active, AlarmEvaluation evaluation, LocalDateTime now) {
+        alarmMapper.update(null, new LambdaUpdateWrapper<Alarm>()
+                .eq(Alarm::getId, active.getId())
+                .setSql("occurrence_count = occurrence_count + 1")
+                .set(Alarm::getLastOccurredAt, now)
+                .set(Alarm::getAlarmLevel, evaluation.level().name())
+                .set(Alarm::getTitle, evaluation.title())
+                .set(Alarm::getDescription, evaluation.description())
+                .set(Alarm::getUpdatedAt, now));
+    }
+
+    private void recoverActiveAlarms(Long robotId, Long pointId) {
+        LocalDateTime now = LocalDateTime.now();
+        int updated = alarmMapper.update(null, new LambdaUpdateWrapper<Alarm>()
+                .eq(Alarm::getRobotId, robotId)
+                .eq(Alarm::getPointId, pointId)
+                .isNotNull(Alarm::getActiveKey)
+                .in(Alarm::getStatus, AlarmStatus.OPEN.name(), AlarmStatus.ACKNOWLEDGED.name())
+                .set(Alarm::getStatus, AlarmStatus.RECOVERED.name())
+                .set(Alarm::getRecoveredAt, now)
+                .set(Alarm::getActiveKey, null)
+                .set(Alarm::getUpdatedAt, now));
+        if (updated > 0) {
+            Map<String, Object> event = new LinkedHashMap<>();
+            event.put("robotId", robotId);
+            event.put("pointId", pointId);
+            event.put("recoveredCount", updated);
+            event.put("recoveredAt", now.format(TIME_FORMAT));
+            eventPublisher.publishAfterCommit("alarm.recovered", event);
+            log.info("已自动恢复 {} 条活跃告警 robot={} point={}", updated, robotId, pointId);
+        }
     }
 
     public PageResult<AlarmVO> list(long page, long size, String status, String level,
@@ -199,8 +267,9 @@ public class AlarmService {
     @Transactional
     public AlarmDetailVO addComment(Long id, String comment, LoginUser user) {
         Alarm alarm = requireAlarm(id);
-        if (AlarmStatus.CLOSED.name().equals(alarm.getStatus())) {
-            throw BusinessException.conflict("告警已关闭，不可添加备注");
+        if (AlarmStatus.CLOSED.name().equals(alarm.getStatus())
+                || AlarmStatus.RECOVERED.name().equals(alarm.getStatus())) {
+            throw BusinessException.conflict("告警已关闭或恢复，不可添加备注");
         }
         addHandle(alarm, HandleAction.COMMENT, user, comment.trim(), LocalDateTime.now());
         return getDetail(id);
@@ -212,7 +281,10 @@ public class AlarmService {
         if (AlarmStatus.OPEN.name().equals(alarm.getStatus())) {
             throw BusinessException.conflict("请先确认告警后再关闭");
         }
-        if (AlarmStatus.CLOSED.name().equals(alarm.getStatus())) {
+        if (AlarmStatus.RECOVERED.name().equals(alarm.getStatus())) {
+            throw BusinessException.conflict("告警已自动恢复，无需关闭");
+        }
+        if (!AlarmStatus.ACKNOWLEDGED.name().equals(alarm.getStatus())) {
             throw BusinessException.conflict("告警已关闭");
         }
         LocalDateTime now = LocalDateTime.now();
@@ -221,7 +293,8 @@ public class AlarmService {
                 .eq(Alarm::getStatus, AlarmStatus.ACKNOWLEDGED.name())
                 .set(Alarm::getStatus, AlarmStatus.CLOSED.name())
                 .set(Alarm::getClosedBy, user.getId())
-                .set(Alarm::getClosedAt, now));
+                .set(Alarm::getClosedAt, now)
+                .set(Alarm::getActiveKey, null));
         if (updated == 0) {
             throw BusinessException.conflict("告警状态已变化，请刷新后重试");
         }

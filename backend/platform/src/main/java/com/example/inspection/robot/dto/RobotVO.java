@@ -14,6 +14,7 @@ public class RobotVO {
     private String code;
     private String name;
     private String model;
+    private String protocol;
     private Boolean enabled;
     private String status;
     private Integer battery;

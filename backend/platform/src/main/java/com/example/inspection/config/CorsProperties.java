@@ -9,5 +9,6 @@ import java.util.List;
 @ConfigurationProperties(prefix = "app.cors")
 public class CorsProperties {
 
+    /** 允许跨域访问的前端来源列表 */
     private List<String> allowedOrigins = List.of("http://localhost:5173");
 }

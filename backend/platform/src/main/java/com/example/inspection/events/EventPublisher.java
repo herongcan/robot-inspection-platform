@@ -11,8 +11,8 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.util.Map;
 
 /**
- * Publishes domain events to RabbitMQ (rip.events). Failures are logged and
- * swallowed so event delivery never breaks the core task/alarm transaction.
+ * 将领域事件发布到 RabbitMQ（rip.events）。发送失败只记录日志并吞掉异常，
+ * 确保事件投递永远不会影响核心任务/告警事务。
  */
 @Slf4j
 @Component
@@ -42,7 +42,7 @@ public class EventPublisher {
         try {
             rabbitTemplate.convertAndSend(RabbitConfig.EVENTS_EXCHANGE, type, new EventEnvelope(type, data));
         } catch (Exception e) {
-            log.warn("Event publish failed type={}: {}", type, e.getMessage());
+            log.warn("事件发布失败 type={}：{}", type, e.getMessage());
         }
     }
 }

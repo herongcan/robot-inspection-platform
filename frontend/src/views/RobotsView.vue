@@ -32,6 +32,11 @@
       <el-table-column prop="code" label="编号" width="120" />
       <el-table-column prop="name" label="名称" min-width="140" />
       <el-table-column prop="model" label="型号" width="100" />
+      <el-table-column label="协议" width="90">
+        <template #default="{ row }">
+          <el-tag effect="plain" size="small" :type="row.protocol === 'MQTT' ? 'success' : row.protocol === 'TCP' ? 'warning' : 'primary'">{{ row.protocol || 'MQTT' }}</el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="状态" width="100">
         <template #default="{ row }"><StatusTag :status="row.status" /></template>
       </el-table-column>
@@ -80,6 +85,13 @@
         <el-form-item label="机器人编号" prop="code"><el-input v-model="form.code" placeholder="如 RBT-001" /></el-form-item>
         <el-form-item label="名称" prop="name"><el-input v-model="form.name" /></el-form-item>
         <el-form-item label="型号"><el-input v-model="form.model" /></el-form-item>
+        <el-form-item label="设备协议">
+          <el-select v-model="form.protocol" style="width: 100%">
+            <el-option label="MQTT（心跳/指令/ACK，任务与图片走 HTTP）" value="MQTT" />
+            <el-option label="TCP（行协议心跳/指令/ACK，任务与图片走 HTTP）" value="TCP" />
+            <el-option label="HTTP（心跳 + 指令轮询/ACK，任务与图片走 HTTP）" value="HTTP" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="备注"><el-input v-model="form.remark" /></el-form-item>
         <el-form-item v-if="editingId" label="启用"><el-switch v-model="form.enabled" /></el-form-item>
       </el-form>
@@ -169,7 +181,7 @@ const query = reactive({ page: 1, size: 10, keyword: '', status: '', enabled: un
 const dialogVisible = ref(false)
 const editingId = ref<number | null>(null)
 const formRef = ref<FormInstance>()
-const form = reactive({ code: '', name: '', model: '', remark: '', enabled: true })
+const form = reactive({ code: '', name: '', model: '', protocol: 'MQTT', remark: '', enabled: true })
 const rules: FormRules = {
   code: [
     { required: true, message: '请输入机器人编号', trigger: 'blur' },
@@ -223,14 +235,14 @@ function resetQuery() {
 
 function openCreate() {
   editingId.value = null
-  Object.assign(form, { code: '', name: '', model: '', remark: '', enabled: true })
+  Object.assign(form, { code: '', name: '', model: '', protocol: 'MQTT', remark: '', enabled: true })
   formRef.value?.clearValidate()
   dialogVisible.value = true
 }
 
 function openEdit(row: Robot) {
   editingId.value = row.id
-  Object.assign(form, { code: row.code, name: row.name, model: row.model || '', remark: row.remark || '', enabled: row.enabled })
+  Object.assign(form, { code: row.code, name: row.name, model: row.model || '', protocol: row.protocol || 'MQTT', remark: row.remark || '', enabled: row.enabled })
   formRef.value?.clearValidate()
   dialogVisible.value = true
 }
@@ -245,6 +257,7 @@ async function submit() {
         code: form.code.trim(),
         name: form.name.trim(),
         model: form.model.trim() || null,
+        protocol: form.protocol,
         remark: form.remark.trim() || null,
         enabled: form.enabled
       })
@@ -255,6 +268,7 @@ async function submit() {
         code: form.code.trim(),
         name: form.name.trim(),
         model: form.model.trim() || null,
+        protocol: form.protocol,
         remark: form.remark.trim() || null
       })
       ElMessage.success('机器人已创建')
@@ -282,7 +296,7 @@ async function rotateToken(row: Robot) {
     tokenVisible.value = true
     load()
   } catch {
-    // handled by interceptor
+    // 由拦截器统一处理
   }
 }
 
@@ -297,7 +311,7 @@ async function remove(row: Robot) {
     ElMessage.success('机器人已删除')
     load()
   } catch {
-    // handled by interceptor
+    // 由拦截器统一处理
   }
 }
 
@@ -324,7 +338,7 @@ async function loadCommands() {
     const res = await listCommands(currentRobot.value.id, { page: 1, size: 20 })
     commands.value = res.list
   } catch {
-    // handled by interceptor
+    // 由拦截器统一处理
   }
 }
 
@@ -361,7 +375,7 @@ async function loadTelemetry() {
     await nextTick()
     renderTelemetry()
   } catch {
-    // handled by interceptor
+    // 由拦截器统一处理
   }
 }
 

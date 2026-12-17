@@ -32,9 +32,13 @@ import java.util.List;
 @EnableMethodSecurity
 public class SecurityConfig {
 
+    /** JWT 工具类 */
     private final JwtUtil jwtUtil;
+    /** 用户认证服务 */
     private final UserAuthService userAuthService;
+    /** JSON 序列化器 */
     private final ObjectMapper objectMapper;
+    /** 跨域配置属性 */
     private final CorsProperties corsProperties;
 
     public SecurityConfig(JwtUtil jwtUtil, UserAuthService userAuthService, ObjectMapper objectMapper,

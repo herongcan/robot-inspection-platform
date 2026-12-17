@@ -16,6 +16,7 @@
           <el-option label="待确认" value="OPEN" />
           <el-option label="已确认" value="ACKNOWLEDGED" />
           <el-option label="已关闭" value="CLOSED" />
+          <el-option label="已恢复" value="RECOVERED" />
         </el-select>
       </el-form-item>
       <el-form-item label="级别">
@@ -52,7 +53,7 @@
       <el-table-column prop="createdAt" label="产生时间" width="170" />
       <el-table-column label="操作" width="90" fixed="right">
         <template #default="{ row }">
-          <el-button link type="primary" @click="openDetail(row)">{{ row.status === 'CLOSED' ? '查看' : '处理' }}</el-button>
+          <el-button link type="primary" @click="openDetail(row)">{{ ['CLOSED', 'RECOVERED'].includes(row.status) ? '查看' : '处理' }}</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -87,6 +88,14 @@
               <span class="muted" style="margin-left: 8px">正常 {{ rangeText(detail.normalMin, detail.normalMax) }} / 临界 {{ rangeText(detail.criticalMin, detail.criticalMax) }}</span>
             </el-descriptions-item>
             <el-descriptions-item label="产生时间">{{ detail.createdAt || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="触发规则">
+              {{ detail.ruleKey === 'THRESHOLD' || !detail.ruleKey ? '点位阈值规则' : `自定义规则 ${detail.ruleKey}` }}
+              · 命中 {{ detail.occurrenceCount || 1 }} 次
+            </el-descriptions-item>
+            <el-descriptions-item label="异常时间">
+              首次 {{ detail.firstOccurredAt || detail.createdAt || '-' }} / 最近 {{ detail.lastOccurredAt || '-' }}
+            </el-descriptions-item>
+            <el-descriptions-item v-if="detail.recoveredAt" label="自动恢复">{{ detail.recoveredAt }}</el-descriptions-item>
             <el-descriptions-item label="确认">
               {{ detail.acknowledgedByName || '-' }} {{ detail.acknowledgedAt || '' }}
             </el-descriptions-item>
@@ -107,7 +116,7 @@
           </el-timeline>
           <el-empty v-else description="暂无处理记录" :image-size="50" />
 
-          <template v-if="detail.status !== 'CLOSED'">
+          <template v-if="!['CLOSED', 'RECOVERED'].includes(detail.status)">
             <h3 class="section-title">处理操作</h3>
             <el-input v-model="actionComment" type="textarea" :rows="3" maxlength="500" show-word-limit placeholder="填写备注或处理说明（关闭告警时必填）" />
             <div class="action-buttons">
@@ -155,7 +164,7 @@ const detail = ref<AlarmDetail | null>(null)
 const actionComment = ref('')
 
 const { connected: wsConnected } = useWebSocket((event) => {
-  if (event.type === 'alarm.created') {
+  if (event.type === 'alarm.created' || event.type === 'alarm.recovered') {
     load()
   }
 })

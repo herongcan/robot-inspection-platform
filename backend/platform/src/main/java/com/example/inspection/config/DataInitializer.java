@@ -3,6 +3,8 @@ package com.example.inspection.config;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.example.inspection.point.entity.InspectionPoint;
 import com.example.inspection.point.mapper.InspectionPointMapper;
+import com.example.inspection.plan.entity.InspectionPlan;
+import com.example.inspection.plan.mapper.InspectionPlanMapper;
 import com.example.inspection.rbac.entity.SysPermission;
 import com.example.inspection.rbac.entity.SysRole;
 import com.example.inspection.rbac.entity.SysRolePermission;
@@ -23,25 +25,27 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.scheduling.support.CronExpression;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 /**
- * Seeds the RBAC roles / permissions and the default demo accounts.
- * Idempotent: each record is created only if it does not already exist.
- * Demo robots / points / routes are added in a later milestone.
+ * 初始化 RBAC 角色、权限、默认演示账号以及演示数据。
+ * 幂等：仅当对应记录不存在时才创建。
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class DataInitializer implements ApplicationRunner {
 
+    /** 系统权限清单：权限码 + 权限名称 */
     private static final List<String[]> PERMISSIONS = List.of(
             new String[]{"user:manage", "用户管理"},
             new String[]{"robot:read", "机器人查看"},
@@ -61,6 +65,7 @@ public class DataInitializer implements ApplicationRunner {
             new String[]{"report:export", "报表导出"}
     );
 
+    /** 操作员角色默认拥有的权限码 */
     private static final List<String> OPERATOR_PERMISSIONS = List.of(
             "robot:read", "robot:command",
             "point:read", "route:read",
@@ -70,20 +75,33 @@ public class DataInitializer implements ApplicationRunner {
             "dashboard:read", "monitor:read", "report:export"
     );
 
+    /** 管理员角色默认拥有的权限码（全部权限） */
     private static final List<String> ADMIN_PERMISSIONS = PERMISSIONS.stream()
             .map(p -> p[0])
             .toList();
 
+    /** 角色 Mapper */
     private final SysRoleMapper roleMapper;
+    /** 权限 Mapper */
     private final SysPermissionMapper permissionMapper;
+    /** 角色权限关联 Mapper */
     private final SysRolePermissionMapper rolePermissionMapper;
+    /** 用户 Mapper */
     private final SysUserMapper userMapper;
+    /** 密码加密器 */
     private final PasswordEncoder passwordEncoder;
+    /** 机器人 Mapper */
     private final RobotMapper robotMapper;
+    /** 巡检点位 Mapper */
     private final InspectionPointMapper pointMapper;
+    /** 巡检路线 Mapper */
     private final InspectionRouteMapper routeMapper;
+    /** 路线点位关联 Mapper */
     private final RoutePointMapper routePointMapper;
+    /** 巡检计划 Mapper */
+    private final InspectionPlanMapper planMapper;
 
+    /** 是否初始化演示数据 */
     @Value("${app.demo-data:true}")
     private boolean demoData;
 
@@ -95,7 +113,7 @@ public class DataInitializer implements ApplicationRunner {
         seedRolePermissions(roleIds, permissionIds);
         seedUsers(roleIds);
         seedDemoData();
-        log.info("RBAC and default users are initialized (roles={}, permissions={})",
+        log.info("RBAC 与默认用户初始化完成（角色={}，权限={}）",
                 roleIds.size(), permissionIds.size());
     }
 
@@ -186,8 +204,8 @@ public class DataInitializer implements ApplicationRunner {
         if (robotCount != null && robotCount > 0) {
             return;
         }
-        createRobot("RBT-001", "巡检机器人1号", "RIP-X1");
-        createRobot("RBT-002", "巡检机器人2号", "RIP-X1");
+        createRobot("RBT-001", "巡检机器人1号", "RIP-X1", "MQTT");
+        createRobot("RBT-002", "巡检机器人2号", "RIP-X1", "TCP");
         InspectionPoint temp = createPoint("P-TEMP-01", "1号主变温度", "表计读数", "NUMBER", "℃",
                 new BigDecimal("0"), new BigDecimal("80"), new BigDecimal("0"), new BigDecimal("100"),
                 null, 1, "20", "30");
@@ -205,14 +223,37 @@ public class DataInitializer implements ApplicationRunner {
         InspectionRoute route2 = createRoute("开关柜路线", "开关柜区域例行巡检");
         createRoutePoint(route2.getId(), humidity.getId(), 1, 3);
         createRoutePoint(route2.getId(), light.getId(), 2, 4);
-        log.info("Demo data created: 2 robots, 4 points, 2 routes");
+        createDemoPlan(route1);
+        log.info("演示数据已创建：2 台机器人、4 个点位、2 条路线、1 个巡检计划");
     }
 
-    private void createRobot(String code, String name, String model) {
+    private void createDemoPlan(InspectionRoute route) {
+        InspectionPlan existing = planMapper.selectOne(new LambdaQueryWrapper<InspectionPlan>()
+                .eq(InspectionPlan::getName, "每日例行巡检"));
+        if (existing != null) {
+            return;
+        }
+        SysUser admin = userMapper.selectOne(new LambdaQueryWrapper<SysUser>()
+                .eq(SysUser::getUsername, "admin"));
+        if (admin == null) {
+            return;
+        }
+        InspectionPlan plan = new InspectionPlan();
+        plan.setName("每日例行巡检");
+        plan.setRouteId(route.getId());
+        plan.setCron("0 0 9 * * *");
+        plan.setEnabled(1);
+        plan.setNextFireAt(CronExpression.parse(plan.getCron()).next(LocalDateTime.now()));
+        plan.setCreatedBy(admin.getId());
+        planMapper.insert(plan);
+    }
+
+    private void createRobot(String code, String name, String model, String protocol) {
         Robot robot = new Robot();
         robot.setCode(code);
         robot.setName(name);
         robot.setModel(model);
+        robot.setProtocol(protocol);
         robot.setAccessToken(UUID.randomUUID().toString().replace("-", ""));
         robot.setEnabled(1);
         robot.setStatus("OFFLINE");

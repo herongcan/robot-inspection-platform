@@ -78,8 +78,10 @@ const allMenus = [
   { path: '/points', title: '点位', icon: 'Location', permission: 'point:read' },
   { path: '/routes', title: '路线', icon: 'Guide', permission: 'route:read' },
   { path: '/tasks', title: '任务', icon: 'List', permission: 'task:read' },
+  { path: '/plans', title: '巡检计划', icon: 'Timer', permission: 'task:read' },
   { path: '/results', title: '巡检结果', icon: 'Document', permission: 'result:read' },
   { path: '/alarms', title: '告警中心', icon: 'Bell', permission: 'alarm:read' },
+  { path: '/alarm-rules', title: '告警规则', icon: 'Warning', permission: 'alarm:read' },
   { path: '/users', title: '用户管理', icon: 'User', permission: 'user:manage' }
 ]
 
@@ -126,7 +128,7 @@ async function submitPassword() {
     ElMessage.success('密码修改成功')
     passwordVisible.value = false
   } catch {
-    // Handled by interceptor
+    // 由拦截器统一处理
   } finally {
     passwordSubmitting.value = false
   }

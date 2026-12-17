@@ -20,8 +20,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Central task state transitions using conditional updates so that
- * user cancellation and scheduler/device processing never both win.
+ * 任务状态流转的中心服务，使用条件更新，确保用户取消与调度器/设备处理不会同时生效。
  */
 @Service
 @RequiredArgsConstructor
@@ -54,7 +53,7 @@ public class TaskStateService {
     }
 
     /**
-     * Fails all unfinished tasks of a robot (used when a robot is disabled).
+     * 将机器人所有未结束的任务置为失败（机器人被停用时使用）。
      */
     @Transactional
     public void failRobotTasks(Long robotId, String reason) {
@@ -83,8 +82,8 @@ public class TaskStateService {
     }
 
     /**
-     * Starts a PENDING task: RUNNING + first result RUNNING. Returns false when
-     * another transition (e.g. cancel) already won.
+     * 启动 PENDING 任务：任务置为 RUNNING，并把第一条结果行置为 RUNNING。
+     * 若其他状态流转（如取消）已经先成功，则返回 false。
      */
     @Transactional
     public boolean startTask(Long taskId) {
@@ -118,7 +117,7 @@ public class TaskStateService {
     }
 
     /**
-     * Fails one unfinished task and skips its remaining result rows.
+     * 将单个未结束任务置为失败，并跳过剩余的结果行。
      */
     @Transactional
     public void failTask(Long taskId, String reason) {

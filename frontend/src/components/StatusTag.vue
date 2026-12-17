@@ -22,6 +22,7 @@ const maps: Record<string, { label: string; type: 'success' | 'info' | 'warning'
   OPEN: { label: '待确认', type: 'warning' },
   ACKNOWLEDGED: { label: '已确认', type: 'primary' },
   CLOSED: { label: '已关闭', type: 'success' },
+  RECOVERED: { label: '已恢复', type: 'info' },
   ACKED: { label: '已确认', type: 'success' },
   SENT: { label: '已下发', type: 'primary' }
 }

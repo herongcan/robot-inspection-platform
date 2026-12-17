@@ -121,7 +121,7 @@ async function loadOverview() {
     const pad = (n: number) => String(n).padStart(2, '0')
     lastRefresh.value = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
   } catch {
-    // handled by interceptor
+    // 由拦截器统一处理
   } finally {
     loading = false
   }

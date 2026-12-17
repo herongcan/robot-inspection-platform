@@ -6,6 +6,7 @@ export interface Robot {
   code: string
   name: string
   model?: string | null
+  protocol?: string
   enabled: boolean
   status: string
   battery: number

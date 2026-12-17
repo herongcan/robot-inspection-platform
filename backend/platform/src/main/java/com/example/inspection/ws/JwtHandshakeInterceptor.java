@@ -28,21 +28,21 @@ public class JwtHandshakeInterceptor implements HandshakeInterceptor {
                                    WebSocketHandler wsHandler, Map<String, Object> attributes) {
         String token = extractToken(request.getURI().getQuery());
         if (token == null || token.isBlank()) {
-            log.warn("WebSocket handshake rejected: missing token");
+            log.warn("WebSocket 握手被拒绝：缺少令牌");
             return false;
         }
         try {
             Long userId = jwtUtil.parseUserId(token);
             LoginUser user = userAuthService.loadByUserId(userId);
             if (user == null || !user.isEnabled()) {
-                log.warn("WebSocket handshake rejected: user missing or disabled");
+                log.warn("WebSocket 握手被拒绝：用户不存在或已禁用");
                 return false;
             }
             attributes.put("userId", user.getId());
             attributes.put("username", user.getUsername());
             return true;
         } catch (Exception e) {
-            log.warn("WebSocket handshake rejected: invalid token");
+            log.warn("WebSocket 握手被拒绝：令牌无效");
             return false;
         }
     }

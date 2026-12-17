@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Initializes the TDengine database + super table used for robot telemetry.
-# Requires a running tdengine container exposing taosAdapter on port 6041.
+# 初始化机器人遥测使用的 TDengine 数据库与超级表。
+# 依赖已运行的 tdengine 容器，并通过 6041 端口暴露 taosAdapter。
 set -euo pipefail
 
 TDENGINE_URL="${TDENGINE_URL:-http://localhost:6041}"

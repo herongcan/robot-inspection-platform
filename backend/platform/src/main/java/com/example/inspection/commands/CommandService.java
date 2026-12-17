@@ -13,7 +13,8 @@ import com.example.inspection.common.enums.CommandStatus;
 import com.example.inspection.common.enums.CommandType;
 import com.example.inspection.common.enums.RobotStatus;
 import com.example.inspection.events.EventPublisher;
-import com.example.inspection.gateway.mqtt.MqttCommandPublisher;
+import com.example.inspection.gateway.protocol.DeviceAdapterRegistry;
+import com.example.inspection.gateway.protocol.DeviceProtocolAdapter;
 import com.example.inspection.rbac.entity.SysUser;
 import com.example.inspection.rbac.mapper.SysUserMapper;
 import com.example.inspection.robot.entity.Robot;
@@ -47,15 +48,15 @@ public class CommandService {
     private final DeviceCommandMapper commandMapper;
     private final RobotMapper robotMapper;
     private final SysUserMapper userMapper;
-    private final MqttCommandPublisher mqttPublisher;
+    private final DeviceAdapterRegistry adapterRegistry;
     private final EventPublisher eventPublisher;
 
     @Value("${app.scheduler.command-timeout-seconds:30}")
     private long commandTimeoutSeconds;
 
     /**
-     * Intentionally not @Transactional: if MQTT publish fails we persist the
-     * FAILED state and then report 503 to the caller.
+     * 故意不加 @Transactional：协议适配器发送失败时，需要先将指令状态持久化为 FAILED，
+     * 再向调用方返回 503。
      */
     public CommandVO create(Long robotId, CreateCommandRequest request, LoginUser user) {
         CommandType type;
@@ -83,15 +84,17 @@ public class CommandService {
         command.setCreatedBy(user.getId());
         commandMapper.insert(command);
 
+        String protocol = robot.getProtocol() == null ? "MQTT" : robot.getProtocol();
         try {
-            mqttPublisher.publishCommand(robot, command);
+            DeviceProtocolAdapter adapter = adapterRegistry.get(protocol);
+            adapter.sendCommand(robot, command);
         } catch (Exception e) {
             DeviceCommand failed = new DeviceCommand();
             failed.setId(command.getId());
             failed.setStatus(CommandStatus.FAILED.name());
-            failed.setResultMessage("MQTT 发布失败");
+            failed.setResultMessage(protocol + " 协议发送失败");
             commandMapper.updateById(failed);
-            throw BusinessException.unavailable("MQTT 发布失败，指令已标记失败");
+            throw BusinessException.unavailable(protocol + " 协议指令发送失败，指令已标记失败");
         }
         DeviceCommand sent = new DeviceCommand();
         sent.setId(command.getId());
@@ -101,6 +104,32 @@ public class CommandService {
         publishCommandStatus(command.getId(), command.getCommandNo(), command.getRobotId(),
                 CommandStatus.SENT.name(), null);
         return getVO(command.getId());
+    }
+
+    /**
+     * 拉取式 HTTP 协议：返回该 HTTP 机器人最早一条 SENT 状态的指令（无则返回 null）。
+     * 其他协议为推送式，不会走这里。
+     */
+    public Map<String, Object> nextHttpCommand(Robot robot) {
+        if (!"HTTP".equalsIgnoreCase(robot.getProtocol())) {
+            return null;
+        }
+        DeviceCommand command = commandMapper.selectOne(new LambdaQueryWrapper<DeviceCommand>()
+                .eq(DeviceCommand::getRobotId, robot.getId())
+                .eq(DeviceCommand::getStatus, CommandStatus.SENT.name())
+                .orderByAsc(DeviceCommand::getId)
+                .last("LIMIT 1"));
+        if (command == null) {
+            return null;
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("commandId", command.getId());
+        payload.put("commandNo", command.getCommandNo());
+        payload.put("type", command.getType());
+        payload.put("params", command.getParams());
+        Map<String, Object> envelope = new LinkedHashMap<>();
+        envelope.put("command", payload);
+        return envelope;
     }
 
     public PageResult<CommandVO> list(Long robotId, long page, long size, String status) {
@@ -134,22 +163,22 @@ public class CommandService {
     }
 
     /**
-     * Called by the MQTT inbound adapter with an authenticated robot.
+     * 由各设备协议适配器在完成机器人鉴权后调用。
      */
     public void handleAck(Robot robot, long commandId, String status, String message) {
         if (!CommandStatus.ACKED.name().equals(status) && !CommandStatus.FAILED.name().equals(status)) {
-            log.warn("MQTT command ACK rejected robot={} commandId={}: invalid status {}", robot.getCode(), commandId, status);
+            log.warn("指令 ACK 被拒绝 robot={} commandId={}：非法状态 {}", robot.getCode(), commandId, status);
             return;
         }
         DeviceCommand command = commandMapper.selectById(commandId);
         if (command == null || !robot.getId().equals(command.getRobotId())) {
-            log.warn("MQTT command ACK rejected robot={} commandId={}: command not found or not owned",
+            log.warn("指令 ACK 被拒绝 robot={} commandId={}：指令不存在或不属于该机器人",
                     robot.getCode(), commandId);
             return;
         }
         if (CommandStatus.ACKED.name().equals(command.getStatus())
                 || CommandStatus.FAILED.name().equals(command.getStatus())) {
-            log.debug("MQTT command ACK ignored (already terminal) commandId={}", commandId);
+            log.debug("忽略指令 ACK（已是终态）commandId={}", commandId);
             return;
         }
         String trimmed = message == null ? null : (message.length() > 255 ? message.substring(0, 255) : message);
@@ -160,7 +189,7 @@ public class CommandService {
                 .set(DeviceCommand::getResultMessage, trimmed)
                 .set(DeviceCommand::getAckedAt, LocalDateTime.now()));
         if (updated > 0) {
-            log.info("Command {} acked robot={} status={} message={}",
+            log.info("指令 {} 已确认 robot={} 状态={} 消息={}",
                     command.getCommandNo(), robot.getCode(), status, trimmed);
             publishCommandStatus(commandId, command.getCommandNo(), command.getRobotId(), status, trimmed);
         }
@@ -181,7 +210,7 @@ public class CommandService {
                 .set(DeviceCommand::getStatus, CommandStatus.FAILED.name())
                 .set(DeviceCommand::getResultMessage, "指令超时未确认"));
         if (updated > 0) {
-            log.info("Marked {} timed-out device command(s) as FAILED", updated);
+            log.info("将 {} 条超时的设备指令标记为失败", updated);
             for (DeviceCommand candidate : candidates) {
                 DeviceCommand latest = commandMapper.selectById(candidate.getId());
                 if (latest != null && CommandStatus.FAILED.name().equals(latest.getStatus())

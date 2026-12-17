@@ -12,6 +12,7 @@ import java.util.TimeZone;
 @Configuration
 public class JacksonConfig {
 
+    /** 全局 LocalDateTime 序列化/反序列化格式 */
     private static final DateTimeFormatter FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     @Bean

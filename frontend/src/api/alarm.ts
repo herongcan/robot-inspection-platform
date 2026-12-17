@@ -15,6 +15,12 @@ export interface Alarm {
   pointId: number
   pointName?: string
   resultId: number
+  ruleId?: number | null
+  ruleKey?: string | null
+  occurrenceCount?: number
+  firstOccurredAt?: string | null
+  lastOccurredAt?: string | null
+  recoveredAt?: string | null
   readingValue?: number | null
   unit?: string | null
   createdAt?: string

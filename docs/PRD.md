@@ -3,9 +3,9 @@
 | 项目 | 内容 |
 |---|---|
 | 产品名称 | Robot Inspection Platform（智能巡检机器人管理平台） |
-| 版本 | v0.3（求职增强版，一周冲刺） |
+| 版本 | v0.4（求职增强版，四模块增强） |
 | 日期 | 2026-12-15 |
-| 状态 | 已实现并通过验收（MVP，2026-12-15） |
+| 状态 | v0.4 已实现并通过验收（2026-12-15） |
 | 定位 | 通用可配置巡检机器人平台 MVP（求职作品：四模块 + 中间件栈 + 设备 SDK + 模拟器） |
 | 形态 | 前后端分离单体应用（单后端进程内含四模块）+ 独立设备 SDK + MySQL/Redis/TDengine/RabbitMQ/Mosquitto |
 
@@ -27,7 +27,7 @@
 ### 1.3 非目标（MVP 明确不做）
 - 多租户、组织架构、角色管理 UI（RBAC 为预置角色 + 权限表的最小实现）。
 - 真实地图 / SLAM / 建图编辑器（实时监控仅用 0–100 示意坐标系）。
-- 真实机器人硬件、ROS2/私有协议适配；MVP 设备接入为 HTTP + MQTT（MQTT 仅心跳与指令/ACK），且不做 broker 级鉴权/TLS。
+- 真实机器人硬件、ROS2/私有二进制协议适配；MVP 设备接入为 HTTP + MQTT + TCP（MQTT/TCP 仅心跳、指令、ACK），且不做 broker 级鉴权/TLS。
 - 独立部署的网关/调度/流处理服务，以及 Kafka/Flink 等消息与流计算中间件。
 - Flink/Kafka、TDengine 多级存储与降采样、对象存储；报表仅 Excel 导出（无 PDF、无定时报表）。
 - AI 模型训练或第三方视觉识别；模拟异常由阈值和随机数产生。
@@ -235,7 +235,7 @@ stateDiagram-v2
   - 定时方式必填 `scheduledAt` 且必须晚于当前时间（校验在创建时进行；允许定时时间在机器人离线时创建）；
   - 服务端校验：机器人存在且启用、路线存在且启用且有 ≥1 个点位、机器人无未结束任务、立即任务要求机器人 `ONLINE`、定时时间合法；不满足分别返回 400/409 并带明确原因；
   - 创建成功后生成任务号（`T` + 时间戳 + 随机），按路线快照生成全部 `task_result`（状态 `PENDING`），任务状态 `PENDING`。
-- 执行机制（设备侧）：调度引擎每秒检查到期任务，机器人 `ONLINE` 且启用时启动（`PENDING → RUNNING`，首点位结果行置 `RUNNING`）；机器人经设备网关拉取当前任务并执行，逐点上报读数与图片；后端处理链路判定告警并推进下一 `seq`，最后一点上报完成后任务 `COMPLETED`；心跳（HTTP 或 MQTT）写入 Redis 在线状态并异步落 TDengine；离线判定结合 Redis 在线键与 MySQL 心跳时间；心跳超时、`FAULT` 或被停用则任务 `FAILED`。
+- 执行机制（设备侧）：调度引擎每秒检查到期任务，机器人 `ONLINE` 且启用时启动（`PENDING → RUNNING`，首点位结果行置 `RUNNING`）；机器人经设备网关拉取当前任务并执行，逐点上报读数与图片；后端处理链路判定告警并推进下一 `seq`，最后一点上报完成后任务 `COMPLETED`；心跳（HTTP/MQTT/TCP）写入 Redis 在线状态并异步落 TDengine；离线判定结合 Redis 在线键与 MySQL 心跳时间；心跳超时、`FAULT` 或被停用则任务 `FAILED`。
 - 操作：查看详情、取消（PENDING/RUNNING 可用，二次确认）。取消后任务 `CANCELLED`，尚未执行的结果行改为 `SKIPPED`，机器人可继续接新任务。
 - 任务详情：基础信息 + 进度条 + 当前执行点位 + 按顺序的结果列表（点位名/类型/读数/是否异常/异常说明/图片缩略图/执行时间）；读数随设备上报逐点出现；执行中优先接收 `task.progress` WebSocket 事件刷新，并保留 3 秒轮询兜底，结束后停止。显示失败原因（若有）。
 - 任务不提供删除入口，保留历史。
@@ -258,7 +258,7 @@ stateDiagram-v2
 ### F8 告警中心
 - 列表：告警编号、级别、标题、点位、机器人、状态、产生时间、确认人/关闭人、操作；支持状态、级别、机器人、点位、日期范围、关键字筛选、分页；默认产生时间倒序。
 - 级别：`WARNING`（警告）、`CRITICAL`（严重）。告警引擎基于任务创建时的点位快照与设备上报读数判定：数值点位读数超出临界范围 → `CRITICAL`；未超出临界但超出正常范围 → `WARNING`；开关量读数 ≠ 期望值 → `WARNING`。设备只上报原始读数，不决定是否异常和级别。
-- 一条异常结果最多产生一条告警（结果 ID 唯一）。
+- 一条异常结果最多产生一条告警（结果 ID 唯一）；v0.4 起同一机器人+点位+规则的活动告警合并累计（见 F15），读数恢复正常自动 `RECOVERED`。
 - 告警详情（抽屉）：告警信息、来源结果（读数、范围、异常说明、图片）、处理时间线（操作人、动作、备注、时间）。
 - 操作：
   - 确认：`OPEN → ACKNOWLEDGED`，可填写备注；同时写入处理记录；已确认/已关闭再次确认返回 409；
@@ -267,6 +267,29 @@ stateDiagram-v2
   - 操作人记录为当前登录用户并写入 `operator_name` 快照。
 - 操作员与管理员均可执行以上操作。
 - 列表页提供「导出 Excel」按钮：按当前筛选条件导出告警（最多 10000 条），见 F14。
+
+### F15 v0.4 四模块增强
+
+**设备接入协议适配**
+- 机器人新增 `protocol`（`MQTT` / `HTTP` / `TCP`，默认 `MQTT`）；服务端通过 `DeviceProtocolAdapter` 策略接口 + 注册中心按协议分发指令，新增厂商协议只需新增适配器 Bean。
+- MQTT：心跳、指令、ACK（`rip/{robotCode}/...`）；HTTP：心跳 + 指令轮询 `GET /api/device/commands/next` + `POST /api/device/commands/{commandId}/ack`；TCP：默认端口 19000 行协议 JSON（`HEARTBEAT`/`COMMAND_ACK`/`COMMAND`）；任务、结果、图片仍统一走 HTTP。
+- 设备 SDK 支持三种控制传输（MQTT/TCP/HTTP 轮询），模拟器按机器人 `protocol` 自动选择；MQTT/TCP 入站校验协议一致性。
+
+**任务调度**
+- 新增巡检计划 `inspection_plan`（名称、路线、cron、启用、下次/最近触发、最近结果），计划与任务分离。
+- 计划触发时按评分策略自动选机器人：候选需启用、在线、空闲、电量 ≥ 阈值（默认 30）；`score = 0.5×距离分 + 0.3×电量分 + 0.2×负载分`，距离按到路线首点计算；无可用机器人/路线停用则跳过该次并记录最近结果。
+- 计划触发以 `trigger_key=plan:{planId}:{fireAt}` 唯一键幂等；任务表 `plan_id` 记录来源；删除计划保留任务。
+- 提供 `POST /api/plans/{id}/run-now` 手动触发；cron 支持 6 位 Spring 表达式（5 位自动补秒）。
+
+**实时数据处理链路**
+- 遥测改为 RabbitMQ 批量监听（默认 batch=50、并发 2–4、prefetch=100），按机器人分组多行 `INSERT` 入 TDengine，MySQL 最新状态按事件时间防回退。
+- 遥测批量监听使用**手动 ACK**（专用容器 `AcknowledgeMode.MANUAL`）：TDengine 批量写入、MySQL 最新状态更新和 `robot.status` 事件全部成功后 `basicAck`；整批重试 3 次（500ms/1s 退避）仍失败后 `basicNack(requeue=false)`，由 DLX 转入 `telemetry.dlq`；`ws.push` 保持默认单条监听与 Spring 重试。
+
+**告警引擎**
+- 新增 `alarm_rule` 可配置规则：点位、操作符 `GT/GTE/LT/LTE/EQ/NE`、阈值、级别、启用；与内置点位阈值叠加，同结果命中多条取最高级别。
+- 活动告警以 `active_key=robotId:pointId:ruleKey` 唯一去重；`occurrence_count` 累计命中次数，记录首次/最近异常时间；读数完全正常后自动 `RECOVERED` 并清空 `active_key`；关闭/恢复后再次异常生成新告警。
+- 告警状态：`OPEN` / `ACKNOWLEDGED` / `CLOSED` / `RECOVERED`；`RECOVERED` 不可确认/备注/关闭。
+- 告警规则页面与 API（`/api/alarm-rules`）供配置；告警中心新增恢复状态、次数与规则来源展示。
 
 ### F9 统计仪表盘
 - 统计卡：机器人在线率、今日任务数、今日完成/失败数（成功率）、未关闭告警数、今日新增告警数、严重告警未关闭数。
@@ -288,28 +311,28 @@ stateDiagram-v2
 - 个人修改密码接口见 F1。
 
 ### F11 设备接入网关（设备侧）
-- 设备（真实机器人或模拟器）通过设备接入网关接入：HTTP `/api/device/**` 使用请求头 `X-Device-Token`；MQTT 心跳/指令与 ACK 使用 `rip/{robotCode}/...` 主题，payload 携带 token；不使用用户 JWT；停用机器人拒绝访问。
+- 设备（真实机器人或模拟器）通过设备接入网关接入：HTTP `/api/device/**` 使用请求头 `X-Device-Token`；MQTT 心跳/指令与 ACK 使用 `rip/{robotCode}/...` 主题；TCP 使用 19000 行协议 JSON（`robot.protocol=TCP`）；协议由服务端适配 SPI 按 `robot.protocol` 选择；不使用用户 JWT；停用机器人拒绝访问。
 - 每台机器人创建时生成 32 位十六进制设备令牌，可在机器人管理重置，旧令牌立即失效；令牌仅在创建/重置响应中返回。
-- 心跳：`POST /api/device/heartbeat`（HTTP）或 `rip/{robotCode}/heartbeat`（MQTT）上报电量（0–100）、位置（0–100）、状态（`ONLINE`/`CHARGING`/`FAULT`）；统一处理逻辑写 Redis 在线状态（TTL 15s）与最新状态缓存，并发布 RabbitMQ 遥测消息；消费者异步写入 TDengine 历史并回写 MySQL 最新状态，不存 MySQL 历史行。
+- 心跳：`POST /api/device/heartbeat`（HTTP）、`rip/{robotCode}/heartbeat`（MQTT）或 TCP 行协议心跳（19000）上报电量（0–100）、位置（0–100）、状态（`ONLINE`/`CHARGING`/`FAULT`）；统一处理逻辑写 Redis 在线状态（TTL 15s）与最新状态缓存，并发布 RabbitMQ 遥测消息；消费者批量写入 TDengine 历史并回写 MySQL 最新状态，不存 MySQL 历史行。
 - 拉取当前任务 `GET /api/device/tasks/current`：返回该机器人 `RUNNING` 任务、按 `seq` 排序的点位快照（类型/单位/坐标/停留秒数/拍照/结果状态）与 `currentSeq`；不返回 `PENDING` 任务，不包含阈值。
 - 上报结果 `POST /api/device/tasks/{taskId}/results`：仅接受当前 `RUNNING` 点位的 `seq`；读数为数值或 0/1（开关量）；重复上报已 `DONE` 的结果幂等返回且不重复告警；跳序返回 409；完成与告警判定由后端处理。
 - 上传图片 `POST /api/device/tasks/{taskId}/results/{seq}/images`：multipart 单文件 `png`/`jpeg`，≤5MB；仅 `captureImage=true` 且结果行为 `RUNNING`/`DONE` 时允许，关联到结果行。
-- 指令：管理侧创建指令后经 MQTT `rip/{robotCode}/command` 下发，设备向 `rip/{robotCode}/command/ack` 回传 ACK；详见 F12。
+- 指令：管理侧创建指令后由协议适配器分发：MQTT/TCP 推送、HTTP 由设备轮询 `/api/device/commands/next` 拉取并调用 ACK 接口；详见 F12、F15 与接口文档。
 - 设备只能访问自己的任务，不能直接取消/关闭任务，不能决定告警级别；`FAULT` 由心跳上报，离线由平台按超时判定。
 
 ### F12 设备指令
 - 类型：`START_CHARGE`（开始充电）、`STOP_CHARGE`（停止充电）；ADMIN 与 OPERATOR 均有 `robot:command` 权限。
-- 创建：机器人页指令弹窗选择类型；服务端校验机器人存在、启用且非 `OFFLINE`；生成指令号写入 `device_command`（`PENDING`），经 MQTT 发布成功后置 `SENT`；发布失败置 `FAILED` 并返回 503。
+- 创建：机器人页指令弹窗选择类型；服务端校验机器人存在、启用且非 `OFFLINE`；生成指令号写入 `device_command`（`PENDING`），按 `robot.protocol` 选择适配器发送（MQTT/TCP 推送成功置 `SENT`；HTTP 入队等待轮询亦置 `SENT`）；推送失败置 `FAILED` 并返回 503。
 - 设备侧：设备订阅 `rip/{robotCode}/command`，按 `commandId` 幂等执行，向 `rip/{robotCode}/command/ack` 回传 `ACKED`/`FAILED` 与说明；重复 ACK 幂等。
 - 超时：`PENDING`/`SENT` 超过 30 秒由调度引擎置 `FAILED`（指令超时未确认）。
 - 查询：机器人页展示指令记录与状态（`PENDING`/`SENT`/`ACKED`/`FAILED`）；状态变化推送 `command.status` WebSocket 事件。
 - 模拟器行为：`START_CHARGE` 在空闲且非充电中时切到 `CHARGING`，执行任务中拒绝；`STOP_CHARGE` 仅在充电中允许切回 `ONLINE`，否则返回 `FAILED` ACK。
 
 ### F13 遥测时序与实时推送
-- 遥测：心跳（电量、坐标、状态、`taskId`）经 RabbitMQ 异步写入 TDengine 超级表（每台机器人一个子表，保留 30 天）；同时回写 MySQL `robot` 最新状态；Redis 保存在线键（TTL 15s）与最新状态缓存（TTL 60s）。
+- 遥测：心跳（电量、坐标、状态、`taskId`）经 RabbitMQ 批量消费异步写入 TDengine 超级表（每台机器人一个子表，保留 30 天；多行 INSERT）；同时按事件时间安全回写 MySQL `robot` 最新状态；Redis 保存在线键（TTL 15s）与最新状态缓存（TTL 60s）。
 - 查询：`GET /api/robots/{id}/telemetry` 支持时间范围与 `1m`/`5m`/`1h` 聚合，返回平均电量与坐标；机器人页遥测抽屉展示近 1 小时 ECharts 曲线。
-- 降级：TDengine 不可用时遥测消费失败进入 RabbitMQ DLQ，核心任务/告警流程不受影响；遥测查询返回 503。
-- WebSocket：`/ws?token=` 握手校验 JWT；推送 `robot.status`、`task.progress`、`alarm.created`、`command.status` 四类事件；语义至少一次，前端幂等处理并自动重连；断线时监控/任务详情保留 3 秒轮询兜底。
+- 降级：TDengine 不可用时遥测批次重试 3 次后进入 `telemetry.dlq`，核心任务/告警流程不受影响；遥测查询返回 503。
+- WebSocket：`/ws?token=` 握手校验 JWT；推送 `robot.status`、`task.progress`、`alarm.created`、`alarm.recovered`、`command.status` 五类事件；语义至少一次，前端幂等处理并自动重连；断线时监控/任务详情保留 3 秒轮询兜底。
 - 前端监控页与任务详情优先使用事件刷新；监控页提供全屏按钮，可作为实时监控大屏/数字孪生数据支撑演示（不含 3D 引擎）。
 
 ### F14 报表导出
@@ -361,7 +384,7 @@ stateDiagram-v2
 
 > 详细设计见 `docs/architecture.md` 6.3 节。
 
-- 模拟器是内置的**设备客户端**（`app.simulator.enabled=true` 时生效），运行在后端进程内的独立线程；使用独立 `device-sdk` 模块（`RobotDeviceClient`）：心跳默认经 MQTT（`app.simulator.heartbeat-transport=mqtt`，可切 `http`），任务拉取/结果/图片经 SDK HTTP，指令订阅与 ACK 经 MQTT。不直接写业务表；仅只读数据库获取启用的机器人列表/设备令牌、点位阈值与坐标（测试工具例外）。
+- 模拟器是内置的**设备客户端**（`app.simulator.enabled=true` 时生效），运行在后端进程内的独立线程；使用独立 `device-sdk` 模块（`RobotDeviceClient`）：按机器人 `protocol` 自动选择 MQTT/TCP/HTTP 传输做心跳、指令订阅/轮询与 ACK，任务拉取/结果/图片经 SDK HTTP；TCP 目标由 `app.simulator.tcp-host/tcp-port` 配置。不直接写业务表；仅只读数据库获取启用的机器人列表/设备令牌、点位阈值与坐标（测试工具例外）。
 - 心跳（每 5 秒）：经 `rip/{robotCode}/heartbeat` 上报电量、位置、状态与 `taskId`；执行任务消耗电量，空闲且电量 ≤20 转 `CHARGING`，充电到 80 转回 `ONLINE`；执行任务过程中不切换充电。
 - 指令：通过 SDK 订阅 `rip/{robotCode}/command`，处理 `START_CHARGE`/`STOP_CHARGE` 并向 `rip/{robotCode}/command/ack` 回传 ACK；非法状态返回 `FAILED` 与说明。
 - 拉取任务（每 2 秒）：调用 `GET /api/device/tasks/current`；按 `currentSeq` 移动到点位（位置按示意速度移动并随心跳上报），停留 `dwellSeconds`，生成读数；`captureImage=true` 时生成并上传 640×360 PNG 占位图；上报结果后按响应推进下一点位；任务取消/失败后清空本地任务态。
@@ -393,7 +416,7 @@ stateDiagram-v2
 |---|---|---|
 | T1 | 用错误密码登录 | 提示用户名或密码错误，停留在登录页 |
 | T2 | 以 `operator` 登录 | 登录成功并返回 `permissions`；导航无「用户管理」，写配置按钮隐藏；直接调用用户管理/点位/路线/机器人写接口返回 403 |
-| T3 | 管理员新增机器人 `RBT-TEST` | 创建成功并返回设备令牌（仅一次）；初始离线；模拟器随后经 MQTT 心跳上线，每 5 秒刷新心跳、电量、位置；Redis 在线键存在 |
+| T3 | 管理员新增机器人 `RBT-TEST`（可选协议 MQTT/TCP/HTTP） | 创建成功并返回设备令牌（仅一次）；初始离线；模拟器按机器人协议心跳上线，每 5 秒刷新心跳、电量、位置；Redis 在线键存在 |
 | T4 | 新增点位（数值，正常 0–80，临界 0–100，拍照）与开关量点位（期望 1） | 参数校验正确；非法范围（正常最小值 > 正常最大值等）被拒绝并提示 |
 | T5 | 新路线添加 3 个点位并排序保存 | 保存后详情顺序与配置一致，点位数正确 |
 | T6 | 立即任务：选在线机器人 + 路线 | 创建成功并由调度引擎启动为执行中；机器人经 SDK 拉取任务并逐点上报；进度经 WebSocket/3 秒轮询逐步推进；完成后状态为已完成，结果含读数、执行时间、图片；轮询停止 |
@@ -411,33 +434,37 @@ stateDiagram-v2
 | T18 | 上传图片：拍照点位上传 png/jpeg；非拍照点位或非法类型/超限文件上传 | 拍照点位上传成功且结果详情可见；非拍照点位或非法上传被拒绝并提示 |
 | T19 | 遥测时序链路 | 机器人持续心跳 1 分钟后 TDengine 超级表有记录；`GET /api/robots/{id}/telemetry` 返回 `1m` 聚合数据；机器人页遥测曲线有数据；MySQL 无遥测历史表 |
 | T20 | Redis + RabbitMQ 降级 | 心跳后 Redis 在线键存在且 TTL ≤15s；遥测队列被正常消费；停止 TDengine 后消息进入 `telemetry.dlq`，任务/告警链路仍可用；恢复后新遥测可查 |
-| T21 | WebSocket 推送 | `/ws?token=` 连接成功；任务执行/告警产生/指令 ACK 时收到 `robot.status`/`task.progress`/`alarm.created`/`command.status`；断开自动重连并轮询兜底 |
+| T21 | WebSocket 推送 | `/ws?token=` 连接成功；任务执行/告警产生/告警恢复/指令 ACK 时收到 `robot.status`/`task.progress`/`alarm.created`/`alarm.recovered`/`command.status`；断开自动重连并轮询兜底 |
 | T22 | MQTT 接入与鉴权 | 模拟器经 MQTT 心跳成功；错误 token/停用机器人的 MQTT 消息被丢弃且不更新状态；HTTP 心跳接口仍可用 |
 | T23 | 指令下发闭环 | `POST /api/robots/{id}/commands` 下发 `START_CHARGE` → `SENT`；模拟器 ACK 后 `ACKED`；`STOP_CHARGE` 同理；执行任务中 `START_CHARGE` 返回 `FAILED` ACK；停止模拟器后指令 30 秒超时 `FAILED` |
 | T24 | RBAC | `operator` 可下发指令、导出报表；写点位/路线/机器人和用户管理返回 403；前端对应菜单/按钮隐藏 |
 | T25 | 报表导出 | 按筛选导出巡检结果/告警 xlsx，列与数量正确；超过 10000 条给出缩小范围提示 |
 | T26 | Docker 全栈与压测 | 全栈 compose 健康检查通过；k6 心跳压测脚本执行成功，实测 RPS/P95/错误率记录到 README（不预先编造） |
+| T27 | 设备协议适配（v0.4） | 机器人可配置 MQTT/TCP/HTTP；MQTT 与 TCP 推送指令、HTTP 轮询指令均能 ACK；TCP 机器人可正常执行 HTTP 任务链路；非法 token/协议不匹配消息被拒绝；SDK/模拟器按协议接入 |
+| T28 | 巡检计划与自动选机（v0.4） | 计划 cron 校验正确；立即执行与到期自动触发均能生成任务；自动选择在线、空闲、电量足够且评分最高的机器人；`trigger_key` 幂等；无可用机器人时跳过并记录结果；删除计划保留任务 |
+| T29 | 告警规则与去重恢复（v0.4） | 可配置规则（操作符/阈值/级别）生效；活动告警按机器人+点位+规则去重并累计次数；读数正常后自动 `RECOVERED`；已恢复告警不可确认/备注/关闭；关闭后再次异常新建告警 |
+| T30 | 批量遥测与手动 ACK（v0.4） | 批量消费多行写 TDengine；成功 `basicAck`；队列在压测后清空；停止 TDengine 时批次重试 3 次后 `basicNack(requeue=false)` 进入 `telemetry.dlq` 且无静默丢失；恢复后遥测继续写入 |
 
 ---
 
 ## 10. 待确认与假设
 
 1. 默认演示数据：首次启动若为空库，是否自动创建演示机器人/点位/路线（`app.demo-data=true`）。当前假设**自动创建**，方便直接验收；可通过配置关闭。
-2. 定时任务只支持「指定某一时刻执行一次」，不支持 cron 周期任务（MVP 范围）。
+2. 巡检计划支持 cron 自动生成任务；计划触发时若无可用机器人或路线停用，跳过该次并记录 `last_result`，不补跑。
 3. 数值点位阈值可为空（表示不做阈值告警）；如业务要求必须配置，可在实现时加校验。
 4. 图片文件 MVP 阶段通过静态路径免鉴权访问，UUID 文件名降低猜测风险；生产环境应改为鉴权下载，已知限制。
 5. 告警不做通知与升级策略，仅站内闭环。
 6. 设备令牌明文存储于 `robot.access_token`，设备 API 为本地 HTTP（无 TLS）；MVP 接受，生产需改为哈希存储与 HTTPS。
-7. v0.3 一周范围锁定：MQTT 只承载心跳与指令/ACK（任务/结果/图片走 HTTP）；MQTT broker 本地匿名 + payload token；RBAC 无角色管理 UI；报表仅 Excel；遥测保留 30 天且不建降采样任务。
+7. v0.4 范围：MQTT/TCP 只承载心跳、指令、ACK（任务/结果/图片走 HTTP）；MQTT broker 本地匿名 + payload token，TCP 行协议无 TLS；RBAC 无角色管理 UI；报表仅 Excel；遥测保留 30 天且不建降采样任务；告警无持续时长/升级通知。
 
 ---
 
 ## 11. 后续演进方向（非 MVP）
-- 真实机器人接入：在现有 HTTP + MQTT 设备网关协议基础上增加 ROS2/私有协议适配器、设备证书与 TLS、多语言设备 SDK。
+- 真实机器人接入：在协议适配 SPI 基础上增加 ROS2/私有二进制协议适配器、设备证书与 TLS、多语言设备 SDK、设备能力模型与区域约束。
 - WebSocket 按用户/主题细粒度订阅、集群广播（Redis Pub/Sub 或 STOMP relay）；SSE 作为可选推送方案。
 - 对象存储（MinIO/OSS）与图片压缩、缩略图。
 - AI 识别（表计读数 OCR、红外测温、缺陷识别）接入结果管道。
-- 定时周期任务（cron）、任务重试、告警升级与通知。
+- 任务优先级/重试、点位级执行超时、告警持续时长/升级通知、告警规则快照与更细粒度恢复策略。
 - MQTT broker 级鉴权/ACL/TLS、设备 OTA、更多指令类型（暂停/继续/任务重发）。
 - PDF 报告与定时报表、操作审计、角色管理 UI 与自定义角色权限。
 - 真实二维/三维地图与路径规划可视化。

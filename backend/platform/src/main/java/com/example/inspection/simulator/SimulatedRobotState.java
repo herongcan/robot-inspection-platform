@@ -12,6 +12,7 @@ public class SimulatedRobotState {
     private final Long robotId;
     private final String code;
     private final String accessToken;
+    private String protocol;
     private RobotDeviceClient client;
 
     private int battery = 100;

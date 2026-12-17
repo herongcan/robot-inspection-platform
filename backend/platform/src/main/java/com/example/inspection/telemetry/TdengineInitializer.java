@@ -8,9 +8,8 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * Ensures the TDengine database/super table exist (idempotent). In Docker
- * Compose the backend might start before taosAdapter is ready, so failed
- * attempts are retried in the background without blocking startup.
+ * 确保 TDengine 数据库与超级表已存在（幂等）。在 Docker Compose 中后端可能先于
+ * taosAdapter 就绪而启动，因此失败会在后台重试，不阻塞应用启动。
  */
 @Slf4j
 @Component
@@ -43,13 +42,13 @@ public class TdengineInitializer implements ApplicationRunner {
                     + "(ts TIMESTAMP, battery INT, position_x DOUBLE, position_y DOUBLE, status NCHAR(20), task_id BIGINT) "
                     + "TAGS (robot_id BIGINT, robot_code NCHAR(50));");
             ready = true;
-            log.info("TDengine schema is ready");
+            log.info("TDengine 表结构已就绪");
         } catch (Exception e) {
             if (!warned) {
                 warned = true;
-                log.warn("TDengine schema not ready yet (will retry): {}", e.getMessage());
+                log.warn("TDengine 表结构尚未就绪（将重试）：{}", e.getMessage());
             } else {
-                log.debug("TDengine schema retry failed: {}", e.getMessage());
+                log.debug("TDengine 表结构重试失败：{}", e.getMessage());
             }
         }
     }

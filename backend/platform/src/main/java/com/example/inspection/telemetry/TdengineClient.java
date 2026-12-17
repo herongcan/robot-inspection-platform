@@ -17,7 +17,7 @@ import java.time.Duration;
 import java.util.Base64;
 
 /**
- * Thin TDengine 3 REST client (taosAdapter /rest/sql). No JDBC driver needed.
+ * 轻量 TDengine 3 REST 客户端（taosAdapter /rest/sql），无需 JDBC 驱动。
  */
 @Slf4j
 @Component

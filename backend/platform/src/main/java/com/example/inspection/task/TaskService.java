@@ -93,13 +93,6 @@ public class TaskService {
             throw BusinessException.badRequest("执行方式不合法");
         }
 
-        List<RoutePoint> routePoints = routePointMapper.selectList(new LambdaQueryWrapper<RoutePoint>()
-                .eq(RoutePoint::getRouteId, route.getId())
-                .orderByAsc(RoutePoint::getSeq));
-        if (routePoints.isEmpty()) {
-            throw BusinessException.conflict("路线未配置点位");
-        }
-
         Long activeCount = taskMapper.selectCount(new LambdaQueryWrapper<InspectionTask>()
                 .eq(InspectionTask::getRobotId, robot.getId())
                 .in(InspectionTask::getStatus, TaskStatus.PENDING.name(), TaskStatus.RUNNING.name()));
@@ -123,6 +116,82 @@ public class TaskService {
             }
         }
 
+        RouteSnapshot snapshot = loadRouteSnapshot(route);
+
+        InspectionTask task = new InspectionTask();
+        task.setTaskNo(generateTaskNo());
+        task.setName(request.name().trim());
+        task.setRobotId(robot.getId());
+        task.setRouteId(route.getId());
+        task.setScheduleType(scheduleType.name());
+        task.setScheduledAt(scheduledAt);
+        task.setStatus(TaskStatus.PENDING.name());
+        task.setTotalPoints(snapshot.routePoints().size());
+        task.setCompletedPoints(0);
+        task.setAlarmCount(0);
+        task.setCreatedBy(currentUser.getId());
+        taskMapper.insert(task);
+        insertTaskResults(task, snapshot);
+        return getDetail(task.getId());
+    }
+
+    /**
+     * 创建由巡检计划生成的任务。调用方（计划调度器或手动触发）已选择好一台在线且空闲的机器人。
+     */
+    @Transactional
+    public TaskDetailVO createFromPlan(Long planId, Long robotId, Long routeId, String name,
+                                       Long createdBy, String triggerKey) {
+        Robot robot = robotMapper.selectById(robotId);
+        if (robot == null) {
+            throw BusinessException.notFound("机器人不存在");
+        }
+        InspectionRoute route = routeMapper.selectById(routeId);
+        if (route == null) {
+            throw BusinessException.notFound("路线不存在");
+        }
+        if (robot.getEnabled() == null || robot.getEnabled() != 1) {
+            throw BusinessException.conflict("机器人已停用");
+        }
+        if (route.getEnabled() == null || route.getEnabled() != 1) {
+            throw BusinessException.conflict("路线已停用");
+        }
+        if (!RobotStatus.ONLINE.name().equals(robot.getStatus())) {
+            throw BusinessException.conflict("机器人当前不在线");
+        }
+        Long activeCount = taskMapper.selectCount(new LambdaQueryWrapper<InspectionTask>()
+                .eq(InspectionTask::getRobotId, robot.getId())
+                .in(InspectionTask::getStatus, TaskStatus.PENDING.name(), TaskStatus.RUNNING.name()));
+        if (activeCount != null && activeCount > 0) {
+            throw BusinessException.conflict("机器人存在未结束任务");
+        }
+
+        RouteSnapshot snapshot = loadRouteSnapshot(route);
+        InspectionTask task = new InspectionTask();
+        task.setTaskNo(generateTaskNo());
+        String taskName = name == null ? "巡检计划任务" : name.trim();
+        task.setName(taskName.length() > 100 ? taskName.substring(0, 100) : taskName);
+        task.setRobotId(robot.getId());
+        task.setRouteId(route.getId());
+        task.setPlanId(planId);
+        task.setTriggerKey(triggerKey);
+        task.setScheduleType(ScheduleType.IMMEDIATE.name());
+        task.setStatus(TaskStatus.PENDING.name());
+        task.setTotalPoints(snapshot.routePoints().size());
+        task.setCompletedPoints(0);
+        task.setAlarmCount(0);
+        task.setCreatedBy(createdBy);
+        taskMapper.insert(task);
+        insertTaskResults(task, snapshot);
+        return getDetail(task.getId());
+    }
+
+    private RouteSnapshot loadRouteSnapshot(InspectionRoute route) {
+        List<RoutePoint> routePoints = routePointMapper.selectList(new LambdaQueryWrapper<RoutePoint>()
+                .eq(RoutePoint::getRouteId, route.getId())
+                .orderByAsc(RoutePoint::getSeq));
+        if (routePoints.isEmpty()) {
+            throw BusinessException.conflict("路线未配置点位");
+        }
         List<Long> pointIds = routePoints.stream().map(RoutePoint::getPointId).distinct().toList();
         Map<Long, InspectionPoint> points = pointMapper.selectBatchIds(pointIds).stream()
                 .collect(Collectors.toMap(InspectionPoint::getId, Function.identity()));
@@ -135,24 +204,13 @@ public class TaskService {
                 throw BusinessException.conflict("路线包含已停用点位，请先更新路线配置");
             }
         }
+        return new RouteSnapshot(routePoints, points);
+    }
 
-        InspectionTask task = new InspectionTask();
-        task.setTaskNo(generateTaskNo());
-        task.setName(request.name().trim());
-        task.setRobotId(robot.getId());
-        task.setRouteId(route.getId());
-        task.setScheduleType(scheduleType.name());
-        task.setScheduledAt(scheduledAt);
-        task.setStatus(TaskStatus.PENDING.name());
-        task.setTotalPoints(routePoints.size());
-        task.setCompletedPoints(0);
-        task.setAlarmCount(0);
-        task.setCreatedBy(currentUser.getId());
-        taskMapper.insert(task);
-
+    private void insertTaskResults(InspectionTask task, RouteSnapshot snapshot) {
         int seq = 1;
-        for (RoutePoint routePoint : routePoints) {
-            InspectionPoint point = points.get(routePoint.getPointId());
+        for (RoutePoint routePoint : snapshot.routePoints()) {
+            InspectionPoint point = snapshot.points().get(routePoint.getPointId());
             TaskResult result = new TaskResult();
             result.setTaskId(task.getId());
             result.setPointId(point.getId());
@@ -172,7 +230,9 @@ public class TaskService {
             result.setIsAbnormal(0);
             resultMapper.insert(result);
         }
-        return getDetail(task.getId());
+    }
+
+    private record RouteSnapshot(List<RoutePoint> routePoints, Map<Long, InspectionPoint> points) {
     }
 
     public PageResult<TaskVO> list(long page, long size, String status, Long robotId, String keyword,

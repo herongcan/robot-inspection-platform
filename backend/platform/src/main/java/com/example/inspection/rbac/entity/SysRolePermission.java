@@ -11,10 +11,15 @@ import java.time.LocalDateTime;
 @TableName("sys_role_permission")
 public class SysRolePermission {
 
+    /** 主键 ID */
     @TableId(type = IdType.AUTO)
     private Long id;
+    /** 角色 ID */
     private Long roleId;
+    /** 权限 ID */
     private Long permissionId;
+    /** 创建时间 */
     private LocalDateTime createdAt;
+    /** 更新时间 */
     private LocalDateTime updatedAt;
 }

@@ -67,10 +67,12 @@ app:
     tick-ms: ${SCHEDULER_TICK_MS:1000}
     offline-timeout-seconds: 15
     command-timeout-seconds: 30
+    dispatch-min-battery: ${DISPATCH_MIN_BATTERY:30}
   simulator:
     enabled: ${SIMULATOR_ENABLED:true}
     gateway-base-url: ${SIMULATOR_GATEWAY_BASE_URL:http://localhost:8080}
-    heartbeat-transport: ${SIMULATOR_HEARTBEAT_TRANSPORT:mqtt}
+    tcp-host: ${SIMULATOR_TCP_HOST:localhost}
+    tcp-port: ${SIMULATOR_TCP_PORT:19000}
     tick-ms: 1000
     heartbeat-seconds: 5
     task-poll-seconds: 2
@@ -79,6 +81,8 @@ app:
     broker-url: ${MQTT_BROKER_URL:tcp://localhost:1883}
     client-id-prefix: ${MQTT_CLIENT_ID_PREFIX:rip-platform}
     topic-prefix: ${MQTT_TOPIC_PREFIX:rip}
+  tcp:
+    port: ${TCP_PORT:19000}
   tdengine:
     url: ${TDENGINE_URL:http://localhost:6041}
     username: ${TDENGINE_USER:root}
@@ -86,4 +90,9 @@ app:
   image:
     dir: ${IMAGE_DIR:./data/images}
     url-prefix: /files/images
+  telemetry:
+    batch-size: ${TELEMETRY_BATCH_SIZE:50}
+    concurrency: ${TELEMETRY_CONCURRENCY:2}
+    max-concurrency: ${TELEMETRY_MAX_CONCURRENCY:4}
+    prefetch: ${TELEMETRY_PREFETCH:100}
   demo-data: ${DEMO_DATA:true}

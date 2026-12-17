@@ -15,6 +15,8 @@ public record RobotUpdateRequest(
         String name,
         @Size(max = 100, message = "型号最多 100 位")
         String model,
+        @Size(max = 20, message = "设备协议最多 20 位")
+        String protocol,
         @Size(max = 255, message = "备注最多 255 位")
         String remark,
         @NotNull(message = "启用状态不能为空")

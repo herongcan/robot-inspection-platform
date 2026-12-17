@@ -7,7 +7,7 @@ import com.example.inspection.commands.entity.DeviceCommand;
 import com.example.inspection.commands.mapper.DeviceCommandMapper;
 import com.example.inspection.common.enums.CommandStatus;
 import com.example.inspection.events.EventPublisher;
-import com.example.inspection.gateway.mqtt.MqttCommandPublisher;
+import com.example.inspection.gateway.protocol.DeviceAdapterRegistry;
 import com.example.inspection.rbac.mapper.SysUserMapper;
 import com.example.inspection.robot.mapper.RobotMapper;
 import org.junit.jupiter.api.Test;
@@ -38,9 +38,9 @@ class CommandServiceTest {
         DeviceCommandMapper commandMapper = mock(DeviceCommandMapper.class);
         RobotMapper robotMapper = mock(RobotMapper.class);
         SysUserMapper userMapper = mock(SysUserMapper.class);
-        MqttCommandPublisher publisher = mock(MqttCommandPublisher.class);
+        DeviceAdapterRegistry adapterRegistry = mock(DeviceAdapterRegistry.class);
         EventPublisher eventPublisher = mock(EventPublisher.class);
-        CommandService service = new CommandService(commandMapper, robotMapper, userMapper, publisher, eventPublisher);
+        CommandService service = new CommandService(commandMapper, robotMapper, userMapper, adapterRegistry, eventPublisher);
         ReflectionTestUtils.setField(service, "commandTimeoutSeconds", 30L);
 
         DeviceCommand pending = new DeviceCommand();

@@ -12,8 +12,8 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 /**
- * Device-side authentication for /api/device/**: resolves X-Device-Token to
- * an enabled robot and stores it as a request attribute.
+ * 设备侧鉴权（作用于 /api/device/**）：将 X-Device-Token 解析为启用的机器人，
+ * 并存入请求属性。
  */
 @Component
 @RequiredArgsConstructor

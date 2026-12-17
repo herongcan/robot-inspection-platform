@@ -42,7 +42,7 @@ public class PlaceholderImageBuilder {
                 graphics.setFont(new Font("SansSerif", Font.PLAIN, 18));
                 graphics.drawString(time == null ? "" : time.format(TIME_FORMAT), 40, 330);
             } catch (Throwable ignored) {
-                // Fonts unavailable in a minimal container: keep the plain graphic.
+                // 精简容器中可能缺少字体，保留纯图形。
             }
         } finally {
             graphics.dispose();

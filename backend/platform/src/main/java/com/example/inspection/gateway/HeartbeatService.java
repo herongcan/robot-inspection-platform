@@ -22,9 +22,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Heartbeat handling (shared by the HTTP gateway and the MQTT adapter):
- * validates the payload, writes the Redis online/latest cache, and publishes
- * a telemetry message for asynchronous TDengine + MySQL persistence.
+ * 心跳处理（HTTP 网关与 MQTT 适配器共用）：
+ * 校验报文，写入 Redis 在线/最新状态缓存，并发送遥测消息用于异步写入 TDengine 与 MySQL。
  */
 @Slf4j
 @Service
@@ -66,7 +65,7 @@ public class HeartbeatService {
             redisTemplate.opsForValue().set("robot:latest:" + robot.getId(),
                     objectMapper.writeValueAsString(latest), LATEST_TTL);
         } catch (Exception e) {
-            log.warn("Redis heartbeat cache write failed robot={}: {}", robot.getCode(), e.getMessage());
+            log.warn("Redis 心跳缓存写入失败 robot={}：{}", robot.getCode(), e.getMessage());
         }
 
         TelemetryMessage message = new TelemetryMessage(robot.getId(), robot.getCode(), robot.getName(),
@@ -75,7 +74,7 @@ public class HeartbeatService {
         try {
             rabbitTemplate.convertAndSend(RabbitConfig.TELEMETRY_EXCHANGE, "telemetry", message);
         } catch (Exception e) {
-            log.warn("Telemetry publish failed robot={}, falling back to direct DB update: {}",
+            log.warn("遥测消息发布失败 robot={}，回退为直接更新数据库：{}",
                     robot.getCode(), e.getMessage());
             try {
                 robotMapper.update(null, new LambdaUpdateWrapper<Robot>()
@@ -87,7 +86,7 @@ public class HeartbeatService {
                         .set(Robot::getStatus, status.name())
                         .set(Robot::getLastHeartbeatAt, now));
             } catch (Exception dbError) {
-                log.error("Heartbeat fallback DB update failed robot={}", robot.getCode(), dbError);
+                log.error("心跳兜底数据库更新失败 robot={}", robot.getCode(), dbError);
             }
         }
         return now;

@@ -1,6 +1,10 @@
 package com.example.inspection.gateway;
 
 import com.example.inspection.common.ApiResponse;
+import com.example.inspection.common.BusinessException;
+import com.example.inspection.commands.CommandService;
+import com.example.inspection.common.enums.CommandStatus;
+import com.example.inspection.gateway.dto.DeviceCommandAckRequest;
 import com.example.inspection.gateway.dto.DeviceTaskEnvelope;
 import com.example.inspection.gateway.dto.HeartbeatRequest;
 import com.example.inspection.gateway.dto.HeartbeatResponse;
@@ -21,6 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.time.LocalDateTime;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/device")
@@ -28,6 +33,7 @@ import java.time.LocalDateTime;
 public class DeviceController {
 
     private final DeviceGatewayService deviceGatewayService;
+    private final CommandService commandService;
 
     @PostMapping("/heartbeat")
     public ApiResponse<HeartbeatResponse> heartbeat(
@@ -58,5 +64,27 @@ public class DeviceController {
             @PathVariable Long seq,
             @RequestParam("file") MultipartFile file) {
         return ApiResponse.ok(deviceGatewayService.uploadImage(robot, taskId, seq, file));
+    }
+
+    /**
+     * 面向 HTTP 协议机器人的拉取式指令下发。
+     */
+    @GetMapping("/commands/next")
+    public ApiResponse<Map<String, Object>> nextCommand(
+            @RequestAttribute(DeviceAuthInterceptor.ATTR_ROBOT) Robot robot) {
+        return ApiResponse.ok(commandService.nextHttpCommand(robot));
+    }
+
+    @PostMapping("/commands/{commandId}/ack")
+    public ApiResponse<Void> ackCommand(
+            @RequestAttribute(DeviceAuthInterceptor.ATTR_ROBOT) Robot robot,
+            @PathVariable Long commandId,
+            @Valid @RequestBody DeviceCommandAckRequest request) {
+        if (!CommandStatus.ACKED.name().equals(request.status())
+                && !CommandStatus.FAILED.name().equals(request.status())) {
+            throw BusinessException.badRequest("ACK 状态仅支持 ACKED / FAILED");
+        }
+        commandService.handleAck(robot, commandId, request.status(), request.message());
+        return ApiResponse.ok();
     }
 }
