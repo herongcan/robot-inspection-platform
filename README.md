@@ -1,9 +1,9 @@
 # Robot Inspection Platform（智能巡检机器人管理平台）MVP
 
-> **状态：v0.4 四模块增强版已交付（2026-12-15，求职增强版）。**
+> **状态：v0.4 四模块增强版已交付（2026-12-15）。**
 > 已通过：后端单元测试 23/23、端到端业务验收、跨协议（MQTT/TCP/HTTP）联调、浏览器无头逐页冒烟、全栈 Docker Compose 健康检查、k6 心跳压测。
 
-一个面向**物联网 / 移动机器人平台后端岗位**的作品级 MVP：基于 Spring Boot 3 的通用设备接入与巡检调度平台，覆盖 HTTP / MQTT / TCP 三协议接入、服务端协议适配 SPI、独立设备 SDK、巡检计划与自动选机、实时数据链路、TDengine 时序存储、可配置告警规则与去重/恢复、设备指令、RBAC、报表导出、WebSocket 推送、Redis / RabbitMQ / Docker / k6 压测。
+基于 Spring Boot 3 的通用设备接入与巡检调度平台 MVP，覆盖 HTTP / MQTT / TCP 三协议接入、服务端协议适配 SPI、独立设备 SDK、巡检计划与自动选机、实时数据链路、TDengine 时序存储、可配置告警规则与去重/恢复、设备指令、RBAC、报表导出、WebSocket 推送、Redis / RabbitMQ / Docker / k6 压测。
 
 ![仪表盘](docs/screenshots/dashboard.png)
 
@@ -187,7 +187,7 @@ npm run dev
 
 ## 关键设计取舍
 
-1. **四模块单进程**：设备网关、任务调度、处理链路、告警引擎为独立包/接口；不拆微服务，部署简单且边界可讲清。
+1. **四模块单进程**：设备网关、任务调度、处理链路、告警引擎为独立包/接口；不拆微服务，部署简单、职责边界清晰。
 2. **结果同步、遥测异步**：结果上报在单事务内保证顺序/幂等/告警实时；遥测走 RabbitMQ 批量消费、多行写入 TDengine，并回写 MySQL 最新状态。
 3. **多协议适配（策略模式）**：`DeviceProtocolAdapter` 统一接口 + `DeviceAdapterRegistry` 按 `robot.protocol` 选择；MQTT/TCP 推指令，HTTP 拉取指令（`/api/device/commands/next` + `/ack`）；设备 SDK 与模拟器支持三种传输，新增厂商协议只需增加适配器 Bean。
 4. **Redis 的边界**：只做在线状态 TTL 与最新遥测缓存；调度互斥依赖 DB 条件更新，结果幂等依赖结果状态 + 唯一键，不制造“为了用而用”的锁/缓存。
@@ -209,12 +209,6 @@ npm run dev
 - 告警：自定义规则在结果处理时实时读取（点位阈值仍是任务快照）；同一结果命中多条规则只取最高级别一条；活动告警去重粒度为机器人+点位+规则；自动恢复仅在完全正常读数时触发；无持续时长/平滑窗口。
 - RBAC 预置角色与权限码，无角色管理界面；报表仅 xlsx，无 PDF/定时报表；图片静态地址免鉴权。
 - 单实例部署；模拟器、MQTT 客户端、Rabbit 消费者与 Web 服务同进程。生产扩展需拆分网关/调度/消费与多实例。
-
-## 面试用法
-
-- **一句话**：基于 Spring Boot 的通用设备接入与巡检机器人调度平台，用策略模式适配 MQTT/HTTP/TCP 三类设备，支持巡检计划 cron 与评分选机、RabbitMQ 批量遥测链路、TDengine 时序存储、可配置告警规则与活动告警去重/恢复、独立设备 SDK、RBAC 与 WebSocket 推送；k6 实测心跳接口约 185 RPS、P95 13.6ms。
-- **可深挖的点**：协议适配 SPI 与注册中心（新增厂商协议只加 Bean）；HTTP 拉取式指令与 MQTT/TCP 推送式指令的差异；计划/任务分离与 `trigger_key` 幂等、评分选机与并发领取；RabbitMQ 批量监听为何改为手动 ACK、`basicAck/basicNack` 与 DLX 的配合；事件时间防乱序；结果上报同步事务与幂等；活动告警去重键与自动恢复生命周期；WebSocket 至少一次语义与轮询兜底；RBAC 表与权限加载；k6 压测与消费者横向扩展。
-- **诚实边界**：不宣称做过微服务/API 网关/Nacos/Kafka/MinIO/Flink/真实 ROS 硬件/多机房部署；MQTT/TCP 仅心跳与指令/ACK；角色管理 UI 未实现。
 
 ## 一周交付状态
 
